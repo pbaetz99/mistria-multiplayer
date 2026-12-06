@@ -1,0 +1,14 @@
+{
+    "name": "Multiplayer",
+    "author": "DeUlo",
+    "version": "5.2.0-beta3.2",
+    "minInstallerVersion": "0.18.0",
+    "manifestVersion": 1,
+    "requires_hooks": [
+        "ui.menu_opened",
+        "ui.menu_closed",
+        "local.missing",
+        "object.interact",
+        "furniture.place_guard"
+    ]
+}

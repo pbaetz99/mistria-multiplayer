@@ -1,0 +1,1028 @@
+// Shared progress (purse, renown, quests, turn-in boxes, museum, seals, world facts,
+// NPC relationships, animals). Host is authoritative; every event kind starts with "p_".
+// Entry points (hooked from other files, see MP_PROGRESS_HOOK): mp_progress_tick,
+// mp_progress_apply_event, mp_progress_snapshot_build, mp_progress_snapshot_apply,
+// mp_progress_is_personal_fact.
+
+// periods in frames, turned into ticks by mp_ticks()
+#macro MP_PROG_POLL_EVERY  60
+#macro MP_PROG_FACT_EVERY  180
+#macro MP_PROG_FACT_SCAN_FRAMES 60 // a fact scan is spread over this many frames
+#macro MP_PROG_BCAST_EVERY 900
+#macro MP_PROG_FACT_CHUNK  40
+#macro MP_PROG_FLAP_LIMIT  6
+#macro MP_PROG_FLAP_WINDOW 1800
+
+function mp_prog_new_state() {
+    return {
+        role:   deulo_mp_role(),
+        tc:     0,
+        ready:  false,
+        sid:    string(irandom(2147483646)),
+        num:    { g: mp_prog_num_new(), r: mp_prog_num_new() },
+        quests: undefined,
+        museum: undefined,
+        seals:  undefined,
+        tib:    {},
+        npcs:   {},
+        facts:  undefined,
+        fscan:  undefined,
+        flap:   {},
+        flap_t: 0,
+        vol:    {},
+        animals: undefined,
+        astat:  {},
+        manger: {},
+        home:   undefined,
+        hs:     undefined,  // home scalars (MpHooks.gml)
+        dirty:  {},         // area -> polls still owed after a game hook (MpHooks.gml)
+        dfacts: {},         // fact names T2R.write touched since the last tick
+        ffast:  {},         // names the fast path sent since the last scan began (probe: scan must not find them different)
+        errs:   {},
+    };
+}
+
+function mp_progress_state() {
+    if (global[$ "mp_prog"] == undefined) { global.mp_prog = mp_prog_new_state(); }
+    return global.mp_prog;
+}
+
+function mp_prog_num_new() {
+    return { last: undefined, seq: 0, pend: [], hlast: {}, bsig: "" };
+}
+
+function mp_prog_copy(_v) {
+    return json_parse(json_stringify(_v));
+}
+
+function mp_prog_err(_where, _e) {
+    var _st = mp_progress_state();
+    var _n = (_st.errs[$ _where] == undefined) ? 0 : _st.errs[$ _where];
+    _st.errs[$ _where] = _n + 1;
+    if (_n < 3) { show_debug_message("[MOMI-MP] progress " + _where + " failed: " + string(_e)); }
+}
+
+function mp_prog_sig(_v) {
+    if (_v == undefined) { return "undefined"; }
+    if (is_struct(_v) || is_array(_v)) { return json_stringify(_v); }
+    return string(_v);
+}
+
+// ---------------------------------------------------------------- personal-fact filter
+
+// true = stays per player / per machine, never synced. Everything else is shared world state.
+// Remembered per name: the fact poll asks for every world fact and the rule below is ~30 string calls.
+function mp_progress_is_personal_fact(_name) {
+    if (global[$ "mp_prog_personal"] == undefined) { global.mp_prog_personal = {}; }
+    var _hit = global.mp_prog_personal[$ _name];
+    if (_hit == undefined) {
+        _hit = mp_prog_personal_rule(_name);
+        global.mp_prog_personal[$ _name] = _hit;
+    }
+    return _hit;
+}
+
+function mp_prog_personal_rule(_name) {
+    if (matches(_name, "gold", "essence", "health", "health_percent", "mana", "mana_percent",
+                "stamina", "stamina_percent", "held_item", "slept_last_minute", "date", "date_time",
+                "day_time", "ari_birthday", "ari_name", "is_ari_birthday", "gift_given", "gift_desire",
+                "has_ever_fainted")) { return true; }
+    if (string_copy(_name, 1, 4) == "rjt_") { return true; }
+    // NPC schedule simulation runs on each machine; do not overwrite it
+    return string_ends_with(_name, "_eating")
+        || string_ends_with(_name, "_drinking")
+        || string_ends_with(_name, "_can_drink")
+        || string_ends_with(_name, "_zone")
+        || string_ends_with(_name, "_routine")
+        || string_ends_with(_name, "_activity")
+        || string_ends_with(_name, "_activity_object")
+        || string_ends_with(_name, "_animation")
+        || string_ends_with(_name, "_location");
+}
+
+// ---------------------------------------------------------------- purse + renown
+
+function mp_prog_num_get(_k) { return (_k == "g") ? ARI.gold : ARI.renown; }
+
+function mp_prog_num_host_add(_k, _d) {
+    if (_k == "g") { ARI.modify_gold(_d); } else { ARI.modify_renown(_d); }
+}
+
+function mp_prog_num_client_set(_k, _v) {
+    if (_k == "g") { ARI.set_gold(_v); } else { ARI.set_renown(_v); }
+}
+
+function mp_prog_pend_sum(_n) {
+    var _s = 0;
+    for (var _i = 0; _i < array_length(_n.pend); _i++) { _s += _n.pend[_i].d; }
+    return _s;
+}
+
+function mp_prog_pend_ack(_n, _ack) {
+    var _keep = [];
+    for (var _i = 0; _i < array_length(_n.pend); _i++) {
+        if (_n.pend[_i].q > _ack) { array_push(_keep, _n.pend[_i]); }
+    }
+    _n.pend = _keep;
+}
+
+function mp_prog_num_emit_client(_k) {
+    var _st = mp_progress_state();
+    mp_emit_event({ k: "p_nd", n: _k, sid: _st.sid, it: mp_prog_copy(_st.num[$ _k].pend) });
+}
+
+function mp_prog_num_tick(_k) {
+    var _st = mp_progress_state();
+    var _n = _st.num[$ _k];
+    var _cur = mp_prog_num_get(_k);
+    if (mp_is_host()) {
+        var _sig = string(_cur) + "|" + json_stringify(_n.hlast);
+        if (_sig != _n.bsig || _st.tc % mp_ticks(MP_PROG_BCAST_EVERY) == 0) {
+            _n.bsig = _sig;
+            mp_emit_event({ k: "p_nb", n: _k, b: _cur, ak: mp_prog_copy(_n.hlast) });
+        }
+        return;
+    }
+    if (_n.last == undefined) { _n.last = _cur; return; }
+    if (mp_scene_holding()) { _n.last = _cur; return; } // the host's copy of a shared scene pays (MpIntro.gml)
+    if (_cur != _n.last) {
+        _n.seq += 1;
+        array_push(_n.pend, { q: _n.seq, d: _cur - _n.last });
+        _n.last = _cur;
+        mp_prog_num_emit_client(_k);
+    } else if (array_length(_n.pend) > 0 && _st.tc % mp_ticks(MP_PROG_BCAST_EVERY) == 0) {
+        mp_prog_num_emit_client(_k);
+    }
+}
+
+// host: apply joiner deltas once (per session id + sequence number)
+function mp_prog_on_num_delta(_ev) {
+    if (!mp_is_host()) { return; }
+    var _n = mp_progress_state().num[$ _ev.n];
+    if (_n == undefined) { return; }
+    var _last = (_n.hlast[$ _ev.sid] == undefined) ? 0 : _n.hlast[$ _ev.sid];
+    for (var _i = 0; _i < array_length(_ev.it); _i++) {
+        var _it = _ev.it[_i];
+        if (_it.q <= _last) { continue; }
+        mp_prog_num_host_add(_ev.n, _it.d);
+        _last = _it.q;
+    }
+    _n.hlast[$ _ev.sid] = _last;
+}
+
+// joiner: host balance plus the deltas the host has not acknowledged yet
+function mp_prog_on_num_balance(_ev) {
+    if (mp_is_host()) { return; }
+    var _st = mp_progress_state();
+    var _n = _st.num[$ _ev.n];
+    if (_n == undefined) { return; }
+    var _ack = (_ev.ak[$ _st.sid] == undefined) ? 0 : _ev.ak[$ _st.sid];
+    mp_prog_pend_ack(_n, _ack);
+    var _total = _ev.b + mp_prog_pend_sum(_n);
+    if (_total != mp_prog_num_get(_ev.n)) { mp_prog_num_client_set(_ev.n, _total); }
+    _n.last = mp_prog_num_get(_ev.n);
+}
+
+// ---------------------------------------------------------------- quests + turn-in boxes
+
+function mp_prog_quest_state() {
+    var _out = { active: {}, done: {} };
+    var _ks = QUEST_LOG.active.keys();
+    for (var _i = 0; _i < array_length(_ks); _i++) {
+        _out.active[$ _ks[_i]] = QUEST_LOG.active.get(_ks[_i]).current_stage;
+    }
+    var _ds = QUEST_LOG.completed.keys();
+    for (var _j = 0; _j < array_length(_ds); _j++) { _out.done[$ _ds[_j]] = true; }
+    return _out;
+}
+
+// Both inboxes get the same quest letter (Inbox.gml:106); the second copy must not start or advance
+// the shared quest again (InboxMenu.gml:155-166). Its attachment stays claimable.
+function mp_prog_mark_quest_letters() {
+    var _c = ARI.inbox.contents;
+    for (var _i = 0; _i < _c.count(); _i++) {
+        var _e = _c.get(_i);
+        var _l = LETTERS.get(_e.name);
+        if (_e.read || _l == undefined) { continue; }
+        var _qs = _l.quest_to_start;
+        if (_qs != undefined && (QUEST_LOG.active.contains_key(_qs) || QUEST_LOG.completed.contains(_qs))) { _e.read = true; }
+        var _qp = _l.quest_to_progress; // only procuring_the_sealing_scroll: stage 0 waits for the letter
+        if (_qp != undefined) {
+            var _aq = QUEST_LOG.active.get(_qp);
+            if (QUEST_LOG.completed.contains(_qp) || (_aq != undefined && _aq.current_stage > 0)) { _e.read = true; }
+        }
+    }
+}
+
+function mp_prog_quest_poll() {
+    mp_prog_mark_quest_letters();
+    mp_hook_sweep_quests(); // quests that came from a save have their own unwrapped progress()
+    var _st = mp_progress_state();
+    var _cur = mp_prog_quest_state();
+    var _prev = _st.quests;
+    _st.quests = _cur;
+    if (_prev == undefined) { return; }
+    var _names = struct_get_names(_cur.active);
+    for (var _i = 0; _i < array_length(_names); _i++) {
+        var _q = _names[_i];
+        var _old = _prev.active[$ _q];
+        if (_old == undefined) {
+            mp_emit_event({ k: "p_qs", q: _q, st: _cur.active[$ _q] });
+        } else if (_cur.active[$ _q] > _old) {
+            mp_emit_event({ k: "p_qg", q: _q, st: _cur.active[$ _q] });
+        }
+    }
+    var _dn = struct_get_names(_cur.done);
+    for (var _j = 0; _j < array_length(_dn); _j++) {
+        if (_prev.done[$ _dn[_j]] == undefined) { mp_emit_event({ k: "p_qd", q: _dn[_j] }); }
+    }
+}
+
+// chest points of one quest stage that are turn-in boxes: [{loc, cx, cy}]
+function mp_prog_stage_boxes(_aq, _stage) {
+    var _out = [];
+    if (_stage >= _aq.quest.tasks.count()) { return _out; }
+    var _req = _aq.quest.tasks.get(_stage).requirements[Requirement.SuppliedItems];
+    if (_req == undefined) { return _out; }
+    for (var _j = 0; _j < array_length(_req); _j++) {
+        if (_req[_j].type != SupplyType.Chest) { continue; }
+        var _p = trellis_point_location_position(_req[_j].point);
+        array_push(_out, { loc: _p.location_id, cx: _p.pos.x div 8, cy: _p.pos.y div 8 });
+    }
+    return _out;
+}
+
+function mp_prog_box_node(_b) {
+    var _g = GRIDS[_b.loc];
+    if (_g == undefined) { return undefined; }
+    var _ni = _g.try_node_index_for_cell(_b.cx, _b.cy);
+    if (_ni == undefined || _g.node_object_id[_ni] != ObjectId.TurnInBox) { return undefined; }
+    return { grid: _g, ni: _ni, node: _g.node_parent[_ni] };
+}
+
+function mp_prog_erase_stage_boxes(_aq, _from, _to) {
+    for (var _s = _from; _s < _to; _s++) {
+        var _bs = mp_prog_stage_boxes(_aq, _s);
+        for (var _b = 0; _b < array_length(_bs); _b++) {
+            var _r = mp_prog_box_node(_bs[_b]);
+            if (_r == undefined) { continue; }
+            // the stage's turn-in consumed these on the other side; erasing a full box drops them (GridUtils.gml:287)
+            if (_r.node[$ "inventory"] != undefined) { _r.node.inventory.drain(); }
+            mp_erase_object_node(_r.grid, _r.ni);
+        }
+    }
+}
+
+// An accepted request leaves the board (Mist.gml:487-490), or accepting it here would restart it.
+function mp_prog_board_drop(_q) {
+    var _rb = (REQUEST_BOARD != undefined) ? REQUEST_BOARD.find_lazy(_q) : undefined;
+    if (_rb != undefined) { REQUEST_BOARD.remove(_rb); }
+}
+
+function mp_prog_on_quest_start(_ev) {
+    if (QUEST_LOG.completed.contains(_ev.q) || QUEST_LOG.active.contains_key(_ev.q)) { return; }
+    QUEST_LOG.start(_ev.q, 0);
+    mp_prog_board_drop(_ev.q);
+    var _st = mp_progress_state();
+    if (_st.quests != undefined) { _st.quests.active[$ _ev.q] = 0; }
+    if (_ev.st > 0) { mp_prog_on_quest_stage({ q: _ev.q, st: _ev.st }); }
+}
+
+// advance without rewards: the player who turned in already got them
+function mp_prog_on_quest_stage(_ev) {
+    var _aq = QUEST_LOG.active.get(_ev.q);
+    if (_aq == undefined) {
+        if (QUEST_LOG.completed.contains(_ev.q)) { return; }
+        mp_prog_on_quest_start({ q: _ev.q, st: 0 });
+        _aq = QUEST_LOG.active.get(_ev.q);
+        if (_aq == undefined) { return; }
+    }
+    if (_aq.current_stage >= _ev.st) { return; }
+    mp_prog_erase_stage_boxes(_aq, _aq.current_stage, _ev.st);
+    _aq.current_stage = _ev.st;
+    if (_ev.st < _aq.quest.tasks.count()) { _aq.initialize_requirements_on_task(_ev.st); }
+    var _st = mp_progress_state();
+    if (_st.quests != undefined) { _st.quests.active[$ _ev.q] = _ev.st; }
+}
+
+// complete without rewards and without a renown entry (renown is synced as a number)
+function mp_prog_on_quest_done(_ev) {
+    var _q = _ev.q;
+    if (QUEST_LOG.completed.contains(_q)) { return; }
+    var _aq = QUEST_LOG.active.get(_q);
+    if (_aq != undefined) {
+        mp_prog_erase_stage_boxes(_aq, _aq.current_stage, _aq.quest.tasks.count());
+        QUEST_LOG.active.remove(_q);
+    }
+    T2R.write("quest_" + string(_q) + "_in_progress", false);
+    T2R.write("quest_" + string(_q) + "_complete", true);
+    mp_hook_fact_forget("quest_" + string(_q) + "_in_progress");
+    mp_hook_fact_forget("quest_" + string(_q) + "_complete");
+    QUEST_LOG.completed.insert(_q);
+    QUEST_LOG.completion_timestamps.insert(_q, CALENDAR.time);
+    REQUEST_BOARD_READ_ENTRIES.remove(_q);
+    refresh_achievements([Requirement.CompletedQuest, Requirement.CompletedQuestsInCategory]);
+    var _st = mp_progress_state();
+    if (_st.quests != undefined) {
+        struct_remove(_st.quests.active, _q);
+        _st.quests.done[$ _q] = true;
+    }
+}
+
+function mp_prog_tib_poll() {
+    var _st = mp_progress_state();
+    var _ks = QUEST_LOG.active.keys();
+    for (var _i = 0; _i < array_length(_ks); _i++) {
+        var _aq = QUEST_LOG.active.get(_ks[_i]);
+        var _bs = mp_prog_stage_boxes(_aq, _aq.current_stage);
+        for (var _b = 0; _b < array_length(_bs); _b++) {
+            var _r = mp_prog_box_node(_bs[_b]);
+            if (_r == undefined || _r.node[$ "inventory"] == undefined) { continue; }
+            var _key = string(_ks[_i]) + ":" + string(_b);
+            var _sig = mp_inventory_sig(_r.node.inventory);
+            if (_st.tib[$ _key] == undefined) {
+                _st.tib[$ _key] = _sig;
+            } else if (_st.tib[$ _key] != _sig) {
+                _st.tib[$ _key] = _sig;
+                mp_emit_event({ k: "p_tib", q: _ks[_i], j: _b, inv: _r.node.inventory.serialize() });
+            }
+        }
+    }
+}
+
+function mp_prog_on_tib(_ev) {
+    var _aq = QUEST_LOG.active.get(_ev.q);
+    if (_aq == undefined) { return; }
+    var _bs = mp_prog_stage_boxes(_aq, _aq.current_stage);
+    if (_ev.j >= array_length(_bs)) { return; }
+    var _r = mp_prog_box_node(_bs[_ev.j]);
+    if (_r == undefined || _r.node[$ "inventory"] == undefined) { return; }
+    _r.node.inventory.deserialize(_ev.inv);
+    for (var _si = 0; _si < _r.node.inventory.size(); _si++) {
+        var _sl = _r.node.inventory.slot(_si);
+        if (_sl.item == undefined) { _sl.count = 0; }
+    }
+    mp_progress_state().tib[$ (string(_ev.q) + ":" + string(_ev.j))] = mp_inventory_sig(_r.node.inventory);
+}
+
+// ---------------------------------------------------------------- museum + seals
+
+function mp_prog_museum_copy() {
+    var _a = array_create(array_length(MUSEUM_PROGRESS), false);
+    for (var _i = 0; _i < array_length(_a); _i++) { _a[_i] = (MUSEUM_PROGRESS[_i] == true); }
+    return _a;
+}
+
+function mp_prog_museum_poll() {
+    var _st = mp_progress_state();
+    var _cur = mp_prog_museum_copy();
+    if (_st.museum != undefined) {
+        for (var _i = 0; _i < array_length(_cur); _i++) {
+            if (_cur[_i] && !_st.museum[_i]) { mp_emit_event({ k: "p_mu", i: _i }); }
+        }
+    }
+    _st.museum = _cur;
+}
+
+function mp_prog_on_museum(_ev) {
+    if (MUSEUM_PROGRESS[_ev.i] != true) { register_item_to_museum(_ev.i); }
+    // An open donation basket took its limits when it opened (MuseumDonationMenu.gml:2-8); donating the item
+    // from it again would pay the set reward twice. Block it there and hand it back. Recipe menus also limit.
+    var _m = ANCHOR.get_menu(Menu.Storage);
+    if (_m != undefined && _m[$ "recipe"] == undefined && _m.left.maximum_item_counts[_ev.i] == 1) {
+        _m.left.maximum_item_counts[_ev.i] = 0;
+        var _n = _m.left.item_id_quantity(_ev.i);
+        if (_n > 0) { _m.left.remove(_ev.i, _n); ARI.give_item(_ev.i, _n, false, false); }
+    }
+    var _st = mp_progress_state();
+    if (_st.museum != undefined) { _st.museum[_ev.i] = true; }
+}
+
+// Seal offerings only grow (obj_seal_tablet.gml:79). Each side sends what it added since its baseline and
+// the other adds it, so offerings made at the same moment on both sides both survive.
+// Per seal: { "<item id>": count }.
+function mp_prog_seal_counts() {
+    var _a = array_create(Seal.LEN, undefined);
+    for (var _i = 0; _i < Seal.LEN; _i++) {
+        var _c = {};
+        var _inv = SEAL_INVENTORIES[_i];
+        for (var _j = 0; _j < _inv.size(); _j++) {
+            var _sl = _inv.slot(_j);
+            if (_sl.item != undefined) { var _k = string(_sl.item.item_id); _c[$ _k] = (_c[$ _k] ?? 0) + _sl.count; }
+        }
+        _a[_i] = _c;
+    }
+    return _a;
+}
+
+function mp_prog_seal_poll() {
+    var _st = mp_progress_state();
+    var _cur = mp_prog_seal_counts();
+    if (_st.seals != undefined) {
+        for (var _i = 0; _i < Seal.LEN; _i++) {
+            var _add = {};
+            var _any = false;
+            var _ks = struct_get_names(_cur[_i]);
+            for (var _j = 0; _j < array_length(_ks); _j++) {
+                var _d = _cur[_i][$ _ks[_j]] - (_st.seals[_i][$ _ks[_j]] ?? 0);
+                if (_d > 0) { _add[$ _ks[_j]] = _d; _any = true; }
+            }
+            // "s" is taken by the event sequence number (mp_emit_event).
+            if (_any) { mp_emit_event({ k: "p_sl", sx: _i, add: _add }); }
+        }
+    }
+    _st.seals = _cur;
+}
+
+function mp_prog_on_seal(_ev) {
+    var _st = mp_progress_state();
+    var _ks = struct_get_names(_ev.add);
+    for (var _j = 0; _j < array_length(_ks); _j++) {
+        var _n = _ev.add[$ _ks[_j]];
+        SEAL_INVENTORIES[_ev.sx].add(real(_ks[_j]), _n);
+        // Baseline moves by the received amount only: a local offering not yet polled is still sent.
+        if (_st.seals != undefined) { _st.seals[_ev.sx][$ _ks[_j]] = (_st.seals[_ev.sx][$ _ks[_j]] ?? 0) + _n; }
+    }
+}
+
+// ---------------------------------------------------------------- live world facts
+
+function mp_prog_fact_sigs() {
+    var _facts = T2R.read_world();
+    var _out = { vals: {}, sigs: {} };
+    var _ks = struct_get_names(_facts);
+    for (var _i = 0; _i < array_length(_ks); _i++) {
+        if (mp_progress_is_personal_fact(_ks[_i])) { continue; }
+        _out.vals[$ _ks[_i]] = _facts[$ _ks[_i]];
+        _out.sigs[$ _ks[_i]] = mp_prog_sig(_facts[$ _ks[_i]]);
+    }
+    return _out;
+}
+
+function mp_prog_flap_ok(_name) {
+    var _st = mp_progress_state();
+    if (_st.vol[$ _name] == true) { return false; }
+    var _c = (_st.flap[$ _name] == undefined) ? 0 : _st.flap[$ _name];
+    _st.flap[$ _name] = _c + 1;
+    if (_c + 1 > MP_PROG_FLAP_LIMIT) {
+        _st.vol[$ _name] = true;
+        show_debug_message("[MOMI-MP] progress: fact '" + string(_name) + "' changes too often, no longer synced");
+        return false;
+    }
+    return true;
+}
+
+// The fact poll is spread over the ticks of one second (MP_PROG_FACT_SCAN_FRAMES): mp_prog_fact_begin takes the
+// world's facts once (one native call), mp_prog_fact_step then looks at a slice per tick and, after the last slice,
+// at the names that vanished. Same diff, same p_fc events as the one-shot poll; only the events come out one slice at
+// a time. Facts that arrive as events while a scan runs are "touched": that scan leaves them alone, the next
+// one compares them with the fresh value (as the one-shot poll did, the event had already set the baseline).
+function mp_prog_fact_abort(_st) {
+    if (_st.fscan == undefined) { return; }
+    if (_st.fscan.base) { _st.facts = undefined; } // half a baseline would send every unscanned fact as new
+    _st.fscan = undefined;
+}
+
+function mp_prog_fact_begin() {
+    var _st = mp_progress_state();
+    var _t0 = get_timer();
+    var _fs = { src: undefined, parsed: false, names: [], pos: 0, step: 1, seen: {}, touched: {}, del: undefined,
+                base: (_st.facts == undefined) };
+    // The raw answer is parsed fact by fact in the slices (T2R.read_world does it all at once, parse_t2_output).
+    try {
+        var _raw = t2_read_world();
+        if (string_to_t2_output_id(_raw.type) == T2OutputId.World) { _fs.src = _raw.content; }
+    } catch (_e) { _fs.src = undefined; }
+    if (_fs.src == undefined) { _fs.src = T2R.read_world(); _fs.parsed = true; }
+    _fs.names = struct_get_names(_fs.src);
+    _fs.ff = _st.ffast; // what the fast path sent before this scan: the scan must find the same signature
+    _st.ffast = {};
+    mp_job_done("fact_read", _t0);
+    var _w = max(1, mp_ticks(MP_PROG_FACT_SCAN_FRAMES));
+    _fs.step = max(1, ceil(array_length(_fs.names) / max(1, _w - _w div 4))); // a quarter of the window is left for the vanished names
+    if (_fs.base) { _st.facts = {}; }
+    else if (_st.tc - _st.flap_t >= mp_ticks(MP_PROG_FLAP_WINDOW)) { _st.flap = {}; _st.flap_t = _st.tc; }
+    _st.fscan = _fs;
+}
+
+function mp_prog_fact_step() {
+    var _st  = mp_progress_state();
+    var _fs  = _st.fscan;
+    var _len = array_length(_fs.names);
+    var _from = _fs.pos;
+    var _end  = min(_from + _fs.step, _len);
+    _fs.pos   = _end; // moved first: a slice that throws is not run again, its rest is looked at by the next scan
+    if (_fs.del == undefined) {
+        var _chunk = {};
+        var _n = 0;
+        for (var _i = _from; _i < _end; _i++) {
+            var _nm = _fs.names[_i];
+            if (mp_progress_is_personal_fact(_nm)) { continue; }
+            _fs.seen[$ _nm] = true;
+            if (_fs.touched[$ _nm] != undefined) { continue; }
+            var _v = _fs.parsed ? _fs.src[$ _nm] : parse_t2_world_fact(_fs.src[$ _nm]);
+            var _sig = mp_prog_sig(_v);
+            if (_st.facts[$ _nm] == _sig) { continue; }
+            if (_fs.ff[$ _nm] != undefined) { // T2R.read and the scan disagree on the form: rewrites of one value would look like changes
+                mp_probe("fact_sig_mismatch");
+                global.mp_fast_off = true; // facts go back to the scan alone (MpHooks.gml mp_hook_fact)
+            }
+            _st.facts[$ _nm] = _sig;
+            if (_fs.base || !mp_prog_flap_ok(_nm)) { continue; }
+            _chunk[$ _nm] = _v;
+            _n += 1;
+            if (_n >= MP_PROG_FACT_CHUNK) {
+                mp_emit_event({ k: "p_fc", f: mp_prog_copy(_chunk), del: [] });
+                _chunk = {};
+                _n = 0;
+            }
+        }
+        if (_n > 0) { mp_emit_event({ k: "p_fc", f: mp_prog_copy(_chunk), del: [] }); }
+        if (_end < _len) { return; }
+        if (_fs.base) { _st.fscan = undefined; return; }
+        _fs.names = struct_get_names(_st.facts);
+        _fs.pos   = 0;
+        _fs.step  = _fs.step * 3; // names that vanished: a lookup each, no parsing
+        _fs.del   = [];
+        return;
+    }
+    for (var _d = _from; _d < _end; _d++) {
+        var _gn = _fs.names[_d];
+        if (_st.facts[$ _gn] == undefined || _fs.seen[$ _gn] != undefined || _fs.touched[$ _gn] != undefined) { continue; }
+        struct_remove(_st.facts, _gn);
+        if (mp_prog_flap_ok(_gn)) { array_push(_fs.del, _gn); }
+    }
+    if (_end < array_length(_fs.names)) { return; }
+    if (array_length(_fs.del) > 0) { mp_emit_event({ k: "p_fc", f: {}, del: _fs.del }); }
+    _st.fscan = undefined;
+}
+
+function mp_prog_on_facts(_ev) {
+    var _st = mp_progress_state();
+    var _names = struct_get_names(_ev.f);
+    for (var _i = 0; _i < array_length(_names); _i++) {
+        var _nm = _names[_i];
+        if (mp_progress_is_personal_fact(_nm)) { continue; }
+        var _v = _ev.f[$ _nm];
+        if (is_nullish(_v)) { _v = undefined; }
+        T2R.write(_nm, _v);
+        mp_hook_fact_forget(_nm);
+        if (_st.fscan != undefined) { _st.fscan.touched[$ _nm] = true; }
+        // the other player watched a scene (Mist.gml:1222): live scene history both ways
+        if (_v != undefined && string_copy(_nm, 1, 14) == "cutscene_seen_") { mp_adopt_scene(string_delete(_nm, 1, 14)); }
+        // She proposed (AriUtils.gml:624): only the host wakes up into the wedding (AriUtils.gml:85), so it takes a date.
+        if (mp_is_host() && string_ends_with(_nm, "_status") && is_string(_v) && _v == "fiance"
+            && (ARI.wedding_date == undefined || ARI.wedding_date < CALENDAR.time)) {
+            ARI.proposal_date = CALENDAR.time;
+            ARI.wedding_date = CALENDAR.time;
+            while (!date_eligible_for_wedding(ARI.wedding_date)) { ARI.wedding_date += days(1); }
+        }
+        if (_st.facts != undefined) { _st.facts[$ _nm] = mp_prog_sig(_v); }
+    }
+    for (var _d = 0; _d < array_length(_ev.del); _d++) {
+        if (mp_progress_is_personal_fact(_ev.del[_d])) { continue; }
+        T2R.write(_ev.del[_d], undefined);
+        mp_hook_fact_forget(_ev.del[_d]);
+        if (_st.fscan != undefined) { _st.fscan.touched[$ _ev.del[_d]] = true; }
+        if (_st.facts != undefined) { struct_remove(_st.facts, _ev.del[_d]); }
+    }
+}
+
+// ---------------------------------------------------------------- NPC relationships
+
+function mp_prog_npc_data(_i) {
+    var _n = NPCS[_i];
+    return {
+        n:  _i,
+        hp: _n.heart_points,
+        gf: _n.gift_flag,
+        ts: _n.times_spoken_today,
+        tf: _n.talk_flag,
+        gg: _n.gifts_given.keys(),
+        kp: _n.known_gift_preferences.keys(),
+    };
+}
+
+function mp_prog_npc_poll() {
+    if (mp_scene_holding()) { return; } // hearts from a shared scene come from the host (MpIntro.gml)
+    var _st = mp_progress_state();
+    for (var _i = 0; _i < NpcId.LEN; _i++) {
+        var _d = mp_prog_npc_data(_i);
+        var _sig = json_stringify(_d);
+        var _old = _st.npcs[$ string(_i)];
+        _st.npcs[$ string(_i)] = _sig;
+        if (_old != undefined && _old != _sig) {
+            _d.k = "p_np";
+            mp_emit_event(_d);
+        }
+    }
+}
+
+// exact = snapshot (host value wins); live = hearts only grow, flags last writer
+function mp_prog_npc_apply(_d, _exact) {
+    var _n = NPCS[_d.n];
+    var _old_hp = _n.heart_points;
+    if (!_exact && mp_scene_holding()) { // kept when the scene's own hearts are rolled back
+        var _hh = global.mp_scene.hold.hp;
+        _hh[$ string(_d.n)] = max(_hh[$ string(_d.n)] ?? _d.hp, _d.hp);
+    }
+    _n.heart_points = _exact ? _d.hp : max(_n.heart_points, _d.hp);
+    _n.gift_flag = _d.gf;
+    _n.times_spoken_today = _d.ts;
+    _n.talk_flag = _d.tf;
+    for (var _a = 0; _a < array_length(_d.gg); _a++) { _n.gifts_given.insert(real(_d.gg[_a])); }
+    for (var _b = 0; _b < array_length(_d.kp); _b++) { _n.known_gift_preferences.insert(real(_d.kp[_b])); }
+    if (_n.heart_points != _old_hp) { _n.report_hearts(); }
+    mp_progress_state().npcs[$ string(_d.n)] = json_stringify(mp_prog_npc_data(_d.n));
+}
+
+// ---------------------------------------------------------------- animals (purchase, birth, care stats)
+
+function mp_prog_stalls() {
+    var _out = [];
+    var _bl = get_buildings();
+    for (var _bi = 0; _bi < _bl.count(); _bi++) {
+        var _b = _bl.get(_bi);
+        if (_b == undefined || _b[$ "stable"] == undefined) { continue; }
+        array_push(_out, _b);
+    }
+    return _out;
+}
+
+function mp_prog_bkey(_b) {
+    return string(_b.top_left_x) + ":" + string(_b.top_left_y) + ":" + string(_b.object_id);
+}
+
+function mp_prog_find_building(_bk) {
+    var _bs = mp_prog_stalls();
+    for (var _i = 0; _i < array_length(_bs); _i++) {
+        if (mp_prog_bkey(_bs[_i]) == _bk) { return _bs[_i]; }
+    }
+    return undefined;
+}
+
+function mp_prog_animal_care(_an) {
+    return {
+        idx: _an.idx, nm: _an.name, cs: _an.cosmetic, ud: _an.unhappy_days,
+        ab: _an.ate_breeding_treat, bw: _an.breeding_with, ft: _an.festival_tier,
+    };
+}
+
+function mp_prog_manger_ser(_stable) {
+    var _f = function(_arr) {
+        var _o = array_create(array_length(_arr), undefined);
+        for (var _i = 0; _i < array_length(_arr); _i++) {
+            if (_arr[_i] != undefined) { _o[_i] = _arr[_i].serialize(); }
+        }
+        return _o;
+    };
+    if (_stable.building.prototype.double_manger) {
+        return { l: _f(_stable.left_inventory), r: _f(_stable.right_inventory) };
+    }
+    return { i: _f(_stable.inventory) };
+}
+
+function mp_prog_manger_load(_arr) {
+    var _o = array_create(array_length(_arr), undefined);
+    for (var _i = 0; _i < array_length(_arr); _i++) {
+        if (!is_nullish(_arr[_i])) { _o[_i] = deserialize_live_item(_arr[_i]); }
+    }
+    return _o;
+}
+
+// The room's manger objects hold these arrays by reference (Stable.gml:189-198): fill them in place.
+function mp_prog_manger_into(_dst, _arr) {
+    var _src = mp_prog_manger_load(_arr);
+    if (array_length(_dst) != array_length(_src)) { return _src; }
+    array_copy(_dst, 0, _src, 0, array_length(_src));
+    return _dst;
+}
+
+function mp_prog_animal_poll() {
+    var _st = mp_progress_state();
+    var _seen = {};
+    var _bs = mp_prog_stalls();
+    for (var _bi = 0; _bi < array_length(_bs); _bi++) {
+        var _b = _bs[_bi];
+        var _bk = mp_prog_bkey(_b);
+        mp_hook_wrap_stable(_b.stable); // a barn built or loaded since the last poll gets its register/deregister hooks now
+        for (var _si = 0; _si < _b.stable.stalls.count(); _si++) {
+            var _an = _b.stable.stalls.get(_si);
+            if (_an == undefined) { continue; }
+            var _key = string(_an.idx);
+            _seen[$ _key] = _bk;
+            var _care = json_stringify(mp_prog_animal_care(_an));
+            if (_st.animals != undefined && _st.animals[$ _key] != _bk) {
+                mp_emit_event({ k: "p_an", bk: _bk, a: _an.serialize() });
+                _st.astat[$ _key] = _care;
+            } else if (_st.astat[$ _key] != undefined && _st.astat[$ _key] != _care) {
+                var _c = mp_prog_animal_care(_an);
+                _c.k = "p_as";
+                mp_emit_event(_c);
+            }
+            _st.astat[$ _key] = _care;
+        }
+        var _msig = json_stringify(mp_prog_manger_ser(_b.stable));
+        if (_st.manger[$ _bk] != undefined && _st.manger[$ _bk] != _msig) {
+            var _m = mp_prog_manger_ser(_b.stable);
+            _m.k = "p_am";
+            _m.bk = _bk;
+            mp_emit_event(_m);
+        }
+        _st.manger[$ _bk] = _msig;
+    }
+    if (_st.animals != undefined) {
+        var _old = struct_get_names(_st.animals);
+        for (var _i = 0; _i < array_length(_old); _i++) {
+            if (_seen[$ _old[_i]] == undefined) {
+                // still findable with daycare included = sent to daycare, not removed
+                mp_emit_event({ k: "p_ag", idx: real(_old[_i]), dc: (find_animal(real(_old[_i]), true) != undefined) });
+            }
+        }
+    }
+    _st.animals = _seen;
+}
+
+function mp_prog_on_animal_new(_ev) {
+    var _b = mp_prog_find_building(_ev.bk);
+    if (_b == undefined) { return; }
+    var _have = find_animal(_ev.a.idx, true);
+    if (_have != undefined) {
+        if (!_have.in_daycare() && _have.stable != undefined && mp_prog_bkey(_have.stable.building) == _ev.bk) { return; }
+        if (_b.stable.availability() <= 0) { return; }
+        if (_have.in_daycare()) { DAYCARE.remove(DAYCARE.find_lazy(_have)); }
+        else if (_have.stable != undefined) { _have.stable.deregister(_have); }
+    } else {
+        _have = new PlayerAnimal(string_to_animal_kind(_ev.a.kind), _ev.a.variant, string_to_sex(_ev.a.sex), true);
+        _have.deserialize(_ev.a);
+    }
+    if (_b.stable.availability() <= 0) { return; }
+    _b.stable.register(_have, true);
+    var _st = mp_progress_state();
+    if (_st.animals != undefined) { _st.animals[$ string(_have.idx)] = _ev.bk; }
+    _st.astat[$ string(_have.idx)] = json_stringify(mp_prog_animal_care(_have));
+}
+
+function mp_prog_on_animal_gone(_ev) {
+    var _an = find_animal(_ev.idx, true);
+    if (_an == undefined || _an.in_daycare() || _an.stable == undefined) { return; }
+    if (_an.instance != undefined) { instance_destroy(_an.instance); }
+    _an.stable.deregister(_an);
+    if (_ev[$ "dc"] == true) { DAYCARE.push(_an); }
+    var _st = mp_progress_state();
+    if (_st.animals != undefined) { struct_remove(_st.animals, string(_ev.idx)); }
+    struct_remove(_st.astat, string(_ev.idx));
+}
+
+function mp_prog_on_animal_care(_ev) {
+    var _an = find_animal(_ev.idx, true);
+    if (_an == undefined) { return; }
+    _an.name = _ev.nm;
+    _an.cosmetic = is_nullish(_ev.cs) ? undefined : _ev.cs;
+    _an.unhappy_days = _ev.ud;
+    _an.ate_breeding_treat = _ev.ab;
+    _an.breeding_with = is_nullish(_ev.bw) ? undefined : _ev.bw;
+    _an.festival_tier = is_nullish(_ev.ft) ? undefined : _ev.ft;
+    mp_progress_state().astat[$ string(_ev.idx)] = json_stringify(mp_prog_animal_care(_an));
+}
+
+function mp_prog_on_manger(_ev) {
+    var _b = mp_prog_find_building(_ev.bk);
+    if (_b == undefined) { return; }
+    var _s = _b.stable;
+    if (_s.building.prototype.double_manger) {
+        if (_ev[$ "l"] == undefined || _ev[$ "r"] == undefined) { return; }
+        _s.left_inventory = mp_prog_manger_into(_s.left_inventory, _ev.l);
+        _s.right_inventory = mp_prog_manger_into(_s.right_inventory, _ev.r);
+    } else {
+        if (_ev[$ "i"] == undefined) { return; }
+        _s.inventory = mp_prog_manger_into(_s.inventory, _ev.i);
+    }
+    mp_progress_state().manger[$ _ev.bk] = json_stringify(mp_prog_manger_ser(_s));
+}
+
+// ---------------------------------------------------------------- farm expansion, house upgrades, decor
+
+// Bought at Ryis (obj_ryis_store.gml:110-125, 303-311) or placed (Decor.gml): no grid object the scan sees.
+function mp_prog_home_state() {
+    return { fx: FARM_EXPANDED == true, hu: DECOR.size_upgrade, uf: DECOR.upper_floor == true, vr: DECOR.variant,
+             wp: DECOR.serialize_wallpapers(), fl: DECOR.serialize_floorings() };
+}
+
+function mp_prog_home_poll() {
+    var _st = mp_progress_state();
+    var _sig = json_stringify(mp_prog_home_state());
+    if (_st.home != undefined && _st.home != _sig) {
+        var _h = mp_prog_home_state();
+        _h.k = "p_hm";
+        mp_emit_event(_h);
+    }
+    _st.home = _sig;
+}
+
+function mp_prog_on_home(_ev) {
+    var _was = mp_prog_home_state(); // for the toast and the new look (MpHousing.gml)
+    if (_ev.fx && FARM_EXPANDED != true) {
+        expand_farm();
+        if (CURRENT_LOCATION_ID == LocationId.Farm) { CAMERA.room_view_bound_width = room_width(); }
+    }
+    if (_ev.hu > DECOR.size_upgrade) { DECOR.apply_house_upgrade(GRIDS[LocationId.PlayerHome], _ev.hu); }
+    if (_ev.uf) { DECOR.upper_floor = true; }
+    if (_ev[$ "vr"] != undefined) { DECOR.variant = _ev.vr; } // the outside is drawn at the next room entry (Decor.gml:458)
+    DECOR.wallpapers = deserialize_wallpapers(_ev.wp);
+    DECOR.floorings = deserialize_floorings(_ev.fl);
+    mp_housing_on_home(_was, _ev); // toast, recipe scroll, wallpaper and flooring of the room you stand in
+    mp_progress_state().home = json_stringify(mp_prog_home_state());
+}
+
+// ---------------------------------------------------------------- snapshot (host build / joiner apply)
+
+function mp_progress_snapshot_build(_snap) {
+    try {
+        var _st = mp_progress_state();
+        var _qs = mp_prog_quest_state();
+        var _ts = {};
+        var _dn = struct_get_names(_qs.done);
+        for (var _i = 0; _i < array_length(_dn); _i++) {
+            _ts[$ _dn[_i]] = QUEST_LOG.completion_timestamps.get(_dn[_i]);
+        }
+        var _mus = [];
+        for (var _m = 0; _m < array_length(MUSEUM_PROGRESS); _m++) {
+            if (MUSEUM_PROGRESS[_m] == true) { array_push(_mus, _m); }
+        }
+        var _seals = [];
+        for (var _s = 0; _s < Seal.LEN; _s++) { array_push(_seals, SEAL_INVENTORIES[_s].serialize()); }
+        var _npcs = [];
+        for (var _n = 0; _n < NpcId.LEN; _n++) { array_push(_npcs, mp_prog_npc_data(_n)); }
+        _snap.progress = {
+            ver:     1,
+            gold:    ARI.gold,
+            renown:  ARI.renown,
+            acks:    { g: mp_prog_copy(_st.num.g.hlast), r: mp_prog_copy(_st.num.r.hlast) },
+            active:  _qs.active,
+            done:    struct_get_names(_qs.done),
+            done_ts: _ts,
+            museum:  _mus,
+            seals:   _seals,
+            boxes:   mp_collect_turn_in_boxes(),
+            npcs:    _npcs,
+        };
+    } catch (_e) { mp_prog_err("snapshot_build", _e); }
+}
+
+function mp_prog_snap_num(_k, _bal, _acks) {
+    var _st = mp_progress_state();
+    var _n = _st.num[$ _k];
+    var _ack = _acks[$ _st.sid];
+    if (_ack == undefined) { _n.pend = []; } else { mp_prog_pend_ack(_n, _ack); }
+    mp_prog_num_client_set(_k, _bal + mp_prog_pend_sum(_n));
+    _n.last = mp_prog_num_get(_k);
+}
+
+function mp_progress_snapshot_apply(_snap) {
+    var _p = _snap[$ "progress"];
+    if (_p == undefined || mp_is_host()) { return; }
+    var _st = mp_progress_state();
+    try { mp_prog_snap_num("g", _p.gold, _p.acks.g); } catch (_e1) { mp_prog_err("snap_gold", _e1); }
+    try { mp_prog_snap_num("r", _p.renown, _p.acks.r); } catch (_e2) { mp_prog_err("snap_renown", _e2); }
+    try {
+        mp_strip_turn_in_boxes(); // before start(): stale boxes would trip initialize_requirements_on_task asserts
+        QUEST_LOG.active.clear();
+        QUEST_LOG.completed.clear();
+        QUEST_LOG.completion_timestamps.clear();
+        for (var _d = 0; _d < array_length(_p.done); _d++) {
+            QUEST_LOG.completed.insert(_p.done[_d]);
+            QUEST_LOG.completion_timestamps.insert(_p.done[_d], _p.done_ts[$ _p.done[_d]]);
+        }
+        var _an = struct_get_names(_p.active);
+        for (var _a = 0; _a < array_length(_an); _a++) {
+            try { QUEST_LOG.start(_an[_a], _p.active[$ _an[_a]]); }
+            catch (_qe) { mp_prog_err("snap_quest_start", _qe); }
+        }
+        // her board was rolled before the host's quests arrived (NewDay.gml:195)
+        for (var _b = 0; _b < array_length(_an); _b++) { mp_prog_board_drop(_an[_b]); }
+        for (var _b = 0; _b < array_length(_p.done); _b++) { mp_prog_board_drop(_p.done[_b]); }
+        mp_strip_turn_in_boxes();
+        mp_reinsert_turn_in_boxes(_p.boxes);
+    } catch (_e3) { mp_prog_err("snap_quests", _e3); }
+    try {
+        for (var _m = 0; _m < array_length(_p.museum); _m++) {
+            if (MUSEUM_PROGRESS[_p.museum[_m]] != true) { register_item_to_museum(_p.museum[_m]); }
+        }
+        for (var _s = 0; _s < Seal.LEN; _s++) { SEAL_INVENTORIES[_s].deserialize(_p.seals[_s]); }
+    } catch (_e4) { mp_prog_err("snap_museum_seals", _e4); }
+    try {
+        for (var _n = 0; _n < array_length(_p.npcs); _n++) { mp_prog_npc_apply(_p.npcs[_n], true); }
+    } catch (_e5) { mp_prog_err("snap_npcs", _e5); }
+
+    // rebuild baselines so nothing adopted here is echoed back. Museum baseline = host list only,
+    // so donations the joiner already had are sent to the host on the next poll (union).
+    global.__buildings = undefined;
+    try {
+        _st.quests = mp_prog_quest_state();
+        var _hm = array_create(array_length(MUSEUM_PROGRESS), false);
+        for (var _h = 0; _h < array_length(_p.museum); _h++) { _hm[_p.museum[_h]] = true; }
+        _st.museum = _hm;
+        _st.seals = mp_prog_seal_counts();
+        _st.tib = {};
+        _st.fscan = undefined; // a scan under way compares with the old world
+        _st.facts = mp_prog_fact_sigs().sigs;
+        _st.animals = undefined;
+        _st.astat = {};
+        _st.manger = {};
+        _st.home = undefined;
+        _st.hs = undefined;
+        mp_prog_dirty_clear(_st); // the apply's own start()/write() calls marked areas; the baselines above already hold them
+        mp_prog_animal_poll();
+    } catch (_e6) { mp_prog_err("snap_baseline", _e6); }
+    _st.ready = true;
+}
+
+// ---------------------------------------------------------------- events + tick
+
+function mp_progress_apply_event(_ev) {
+    var _k = _ev[$ "k"];
+    if (!is_string(_k) || string_copy(_k, 1, 2) != "p_") { return false; }
+    var _st = mp_progress_state();
+    if (mp_is_host()) { _st.ready = true; }
+    if (!_st.ready) { return true; }
+    try {
+        if      (_k == "p_nd")  { mp_prog_on_num_delta(_ev); }
+        else if (_k == "p_nb")  { mp_prog_on_num_balance(_ev); }
+        else if (_k == "p_qs")  { mp_prog_on_quest_start(_ev); }
+        else if (_k == "p_qg")  { mp_prog_on_quest_stage(_ev); }
+        else if (_k == "p_qd")  { mp_prog_on_quest_done(_ev); }
+        else if (_k == "p_tib") { mp_prog_on_tib(_ev); }
+        else if (_k == "p_mu")  { mp_prog_on_museum(_ev); }
+        else if (_k == "p_sl")  { mp_prog_on_seal(_ev); }
+        else if (_k == "p_fc")  { mp_prog_on_facts(_ev); }
+        else if (_k == "p_np")  { mp_prog_npc_apply(_ev, false); }
+        else if (_k == "p_an")  { mp_prog_on_animal_new(_ev); }
+        else if (_k == "p_ag")  { mp_prog_on_animal_gone(_ev); }
+        else if (_k == "p_as")  { mp_prog_on_animal_care(_ev); }
+        else if (_k == "p_am")  { mp_prog_on_manger(_ev); }
+        else if (_k == "p_hm")  { mp_prog_on_home(_ev); }
+    } catch (_e) { mp_prog_err(_k, _e); }
+    return true;
+}
+
+function mp_prog_guarded(_name, _fn) {
+    var _t0 = get_timer();
+    try { _fn(); } catch (_e) { mp_prog_err(_name, _e); }
+    mp_job_done(_name, _t0);
+}
+
+// The 7 polls run once per MP_PROG_POLL_EVERY, each on its own tick (k-th seventh of the period), not all on one.
+function mp_prog_poll_due(_st, _k) {
+    var _pe = mp_ticks(MP_PROG_POLL_EVERY);
+    return _st.tc % _pe == (_k * _pe) div 7;
+}
+
+function mp_progress_tick() {
+    var _st = mp_progress_state();
+    if (_st.role != deulo_mp_role()) {
+        global.mp_prog = undefined;
+        _st = mp_progress_state();
+    }
+    if (!instance_exists(obj_ari) || QUEST_LOG == undefined || NPCS == undefined
+        || T2R == undefined || GRIDS == undefined) { return; }
+    mp_hook_install(); // per object instance, see MpHooks.gml
+    if (mp_is_host()) { _st.ready = true; }
+    if (!_st.ready) { return; }
+    _st.tc += 1;
+    mp_prog_guarded("gold", function() { mp_prog_num_tick("g"); });
+    mp_prog_guarded("renown", function() { mp_prog_num_tick("r"); });
+    // Her rolled day (MpDay.gml:85) or own pass-out waits for the host world: its newborns, mangers and
+    // facts are local guesses and must not reach the host. The snapshot apply re-baselines all polls.
+    if (!mp_is_host() && (global.mp_resync_wait > 0 || (global.mp_host_cal != undefined && CALENDAR.time > global.mp_host_cal))) {
+        mp_prog_fact_abort(_st);
+        mp_prog_dirty_clear(_st);
+        return;
+    }
+    // Each poll runs when it is due (the net) or when a game hook marked its area (MpHooks.gml).
+    mp_prog_home_scalars(_st);
+    mp_prog_run(_st, 0, "quests", mp_prog_quest_poll);
+    mp_prog_run(_st, 1, "boxes", mp_prog_tib_poll);
+    mp_prog_run(_st, 2, "museum", mp_prog_museum_poll);
+    mp_prog_run(_st, 3, "seals", mp_prog_seal_poll);
+    // Without the NPC hooks (older MOMI) the NPC poll alone runs every MP_HOOK_NPC_NET frames.
+    mp_prog_run(_st, 4, "npcs", mp_prog_npc_poll, !mp_hook_npc_ok() && _st.tc % mp_ticks(MP_HOOK_NPC_NET) == 0);
+    mp_prog_run(_st, 5, "animals", mp_prog_animal_poll);
+    mp_prog_run(_st, 6, "home", mp_prog_home_poll);
+    if (array_length(struct_get_names(_st.dfacts)) > 0) { // variable_struct_names_count does not exist in this engine
+        var _s1 = global.mp_ev_seq;
+        mp_prog_guarded("facts_fast", mp_prog_fact_fast);
+        mp_prog_ev_probe(_s1, "ev_hook_facts");
+    }
+    var _s0 = global.mp_ev_seq;
+    if (_st.fscan != undefined) { mp_prog_guarded("facts", mp_prog_fact_step); mp_prog_ev_probe(_s0, "ev_net_facts"); return; }
+    // A conversation ended: its native fact writes are not seen by the T2R.write hook, so scan now (the slices still take their window).
+    if ((_st.dirty[$ "fscan"] ?? 0) > 0) {
+        _st.dirty.fscan = 0;
+        mp_probe("hook_fscan_start");
+        mp_prog_guarded("facts", mp_prog_fact_begin);
+        return;
+    }
+    var _fe = mp_ticks(MP_PROG_FACT_EVERY);
+    if (_st.tc % _fe == _fe div 2) { mp_prog_guarded("facts", mp_prog_fact_begin); } // half a period after the first poll
+}

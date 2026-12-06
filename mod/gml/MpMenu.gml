@@ -1,0 +1,774 @@
+#macro DEULO_MP_MOD            "deulo_multiplayer"
+#macro DEULO_MP_CONFIG_VERSION 1
+#macro DEULO_MP_CATEGORY       "multiplayer"
+#macro DEULO_MP_ROW            33
+#macro DEULO_MP_NOTE_ROW       24
+#macro DEULO_MP_STATUS_ROW     52   // label line plus up to three lines of status hint
+#macro DEULO_MP_BOND_ROW       34   // label line plus up to two lines of bond text
+
+#macro DEULO_MP_STATUS_READ_FRAMES 15
+#macro DEULO_MP_STATUS_STALE_MAX   6
+#macro DEULO_MP_UNFOCUS_FRAMES     30
+
+function deulo_mp_is_number(_value) {
+    var _t = typeof(_value);
+    return _t == "number" || _t == "int32" || _t == "int64";
+}
+
+function deulo_multiplayer_config_ensure_loaded() {
+    var _rt = __deulo_multiplayer_runtime();
+    if (_rt.config_loaded) { return; }
+
+    var _src = mmapi_config_read_valid(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION);
+
+    var _ip = _src[$ "host_ip"];
+    if (!is_string(_ip) || _ip == "") { _ip = "127.0.0.1"; }
+
+    var _port = _src[$ "port"];
+    if (!deulo_mp_is_number(_port)) { _port = 7777; }
+    _port = floor(real(_port));
+    if (_port < 1 || _port > 65535) { _port = 7777; }
+
+    var _sync_world = _src[$ "sync_world"];
+    if (typeof(_sync_world) != "bool") { _sync_world = true; }
+
+    var _sync_interval = _src[$ "sync_interval"];
+    if (!deulo_mp_is_number(_sync_interval)) { _sync_interval = 3; }
+    _sync_interval = floor(real(_sync_interval));
+    if (_sync_interval < 1)  { _sync_interval = 1; }
+    if (_sync_interval > 30) { _sync_interval = 30; }
+
+    var _code = _src[$ "join_code"];
+    if (!is_string(_code)) { _code = ""; }
+    _code = string_trim(_code);
+
+    var _steam = _src[$ "steam"];
+    if (typeof(_steam) != "bool") { _steam = false; }
+
+    var _show_status = _src[$ "show_status"];
+    if (typeof(_show_status) != "bool") { _show_status = true; }
+
+    var _cfg = { host_ip: _ip, port: _port, join_code: _code, sync_world: _sync_world, sync_interval: _sync_interval, steam: _steam, show_status: _show_status };
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _cfg);
+
+    var _iid    = "";
+    var _idfile = CONFIG_DIRECTORY + "/momi_mp_id.json";
+    if (file_exists(_idfile)) {
+        var _idd = try_read_json_file(_idfile, undefined, false);
+        if (is_struct(_idd) && _idd[$ "id"] != undefined) { _iid = string(_idd.id); }
+    }
+
+    _rt.config        = _cfg;
+    _rt.host_ip       = _ip;
+    _rt.port          = _port;
+    _rt.join_code     = _code;
+    _rt.steam         = _steam;
+    _rt.show_status   = _show_status;
+    _rt.sync_world    = _sync_world;
+    _rt.sync_interval = _sync_interval;
+    _rt.role          = "off";
+    _rt.instance_id   = deulo_mp_sanitize_instance(_iid);
+    // Same gate as the MMAPI debug agent (mmapi_debug.gml:169-170): only the test lab turns it on.
+    _rt.lab           = (mmapi_config_get(mmapi_config_load("mmapi"), "debug_enabled", false) == true);
+    _rt.config_loaded = true;
+
+    mmapi_log_info(DEULO_MP_MOD,
+        "config loaded; host_ip=" + string(_ip) + " port=" + string(_port));
+    mmapi_log_flush(DEULO_MP_MOD);
+}
+
+function deulo_mp_role() {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    var _r = _rt[$ "role"];
+    if (_r == undefined) { return "off"; }
+    return _r;
+}
+
+function deulo_mp_role_label(_role) {
+    if (_role == "host") { return deulo_mp_str("role_host"); }
+    if (_role == "join") { return deulo_mp_str("role_join"); }
+    return deulo_mp_str("role_off");
+}
+
+function deulo_mp_sync_world_enabled() {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    return (_rt[$ "sync_world"] != false);
+}
+
+function deulo_mp_toggle_sync_world() {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    _rt.sync_world        = !deulo_mp_sync_world_enabled();
+    _rt.config.sync_world = _rt.sync_world;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+}
+
+// Co-op over Steam instead of address and port (the relay finds the partner among your Steam friends).
+function deulo_mp_steam_enabled() {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    return (_rt[$ "steam"] == true);
+}
+
+function deulo_mp_toggle_steam() {
+    var _rt = __deulo_multiplayer_runtime();
+    _rt.steam        = !deulo_mp_steam_enabled();
+    _rt.config.steam = _rt.steam;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+    deulo_mp_write_control();
+    deulo_mp_menu_refresh();
+}
+
+// The partner's connection in the HUD (MpPresence.gml), on by default.
+function deulo_mp_indicator_enabled() {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    return (_rt[$ "show_status"] != false);
+}
+
+function deulo_mp_toggle_indicator() {
+    var _rt = __deulo_multiplayer_runtime();
+    _rt.show_status        = !deulo_mp_indicator_enabled();
+    _rt.config.show_status = _rt.show_status;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+}
+
+function deulo_mp_sync_interval() {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    var _v = _rt[$ "sync_interval"];
+    if (!deulo_mp_is_number(_v) || _v < 1) { return 3; }
+    return _v;
+}
+
+function deulo_mp_apply_interval(_text) {
+    var _rt = __deulo_multiplayer_runtime();
+    var _n  = deulo_mp_parse_port(_text);
+    if (_n == undefined || _n < 1 || _n > 30) {
+        mmapi_log_warn(DEULO_MP_MOD, "sync interval must be 1-30; left unchanged");
+        mmapi_log_flush(DEULO_MP_MOD);
+        return;
+    }
+    _rt.sync_interval        = _n;
+    _rt.config.sync_interval = _n;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+}
+
+function deulo_mp_write_control() {
+    var _rt = __deulo_multiplayer_runtime();
+    // A rewrite of unchanged settings leaves the relay running (it restarts only on real changes), so queued events stay.
+    var _key = deulo_mp_role() + "|" + string(_rt[$ "join_code"] ?? "");
+    if (_key != _rt[$ "control_key"]) { mp_events_reset(); }
+    _rt.control_key = _key;
+    _rt.control_seq = ((_rt[$ "control_seq"] == undefined) ? 0 : _rt.control_seq) + 1;
+    var _ctrl = {
+        mode: deulo_mp_role(),
+        ip:   string(_rt.host_ip),
+        port: _rt.port,
+        join_code: string(_rt[$ "join_code"] ?? ""),
+        steam: deulo_mp_steam_enabled(),
+        seq:  _rt.control_seq,
+    };
+    save_json_file(mp_dir() + "/mp_control.json", _ctrl);
+    mmapi_log_info(DEULO_MP_MOD,
+        "control -> " + _ctrl.mode + " " + _ctrl.ip + ":" + string(_ctrl.port)
+        + " (seq " + string(_ctrl.seq) + ")");
+    mmapi_log_flush(DEULO_MP_MOD);
+}
+
+// _restoring: the role comes back with a loaded save. No backup save then (the save is on disk already,
+// and loading must not show a save toast); the first world taken over needs no backup either.
+function deulo_mp_set_role(_new_role, _restoring = false) {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    var _old_role = deulo_mp_role();
+    if (_new_role == _old_role) {
+
+        deulo_mp_write_control();
+        return;
+    }
+
+    // The frame no longer runs mp_bed_wait_tick once the role is off, and the Dummy state has no exit of its own (AriFsm.gml:4079-4120).
+    if (global.mp_bed_wait != undefined) { mp_bed_wait_end(); }
+
+    if (!_restoring && (_new_role == "host" || _new_role == "join")) {
+        deulo_mp_hard_save("activating " + _new_role, _new_role);
+    }
+
+    if (_new_role == "join") { global.mp_world_adopted = _restoring; }
+    mp_day_forget();
+    // Sync baselines belong to the save and role they were taken in (same reset as mp_world_apply).
+    global.mp_prog        = undefined;
+    global.mp_grid_loc    = -1;
+    global.mp_items_prev  = undefined;
+    global.mp_recv_pickup = {};
+    global.mp_animal_prev = {};
+    global.mp_bldg_out    = {};
+    // Ask again until a world arrives: the relay gives up after 20 s if the host is not hosting yet.
+    if (_new_role == "join") { global.mp_resync_wait = MP_RESYNC_RETRY_TICKS; }
+
+    _rt.role            = _new_role;
+    global.mp_last_weather = undefined;
+
+    deulo_mp_write_control();
+    deulo_mp_modsave_write();
+    deulo_mp_menu_refresh();
+}
+
+// Pick Solo / Open my farm / Join a farm in the game's own options popup (as SettingsMenu.gml:308-318).
+function deulo_mp_pick_role() {
+    create_options_popup(
+        ANCHOR.wrap_for_local(deulo_mp_str("popup_role")),
+        List("off", "host", "join"),
+        deulo_mp_role_label,
+        deulo_mp_set_role,
+        __deulo_multiplayer_runtime().menu.new_pilot(),
+        1);
+}
+
+// ---------------------------------------------------------------- per save (mmapi_modsave.gml:24)
+
+// Role, invite code and host address, kept next to each save, plus bonds and the chests of rooms the game does not save.
+// _live false (write outside a game save): the chests as of the last save, so the file is never ahead of the game's save.
+function deulo_mp_modsave_data(_live = true) {
+    var _rt = __deulo_multiplayer_runtime();
+    var _d = { role: deulo_mp_role(), join_code: string(_rt[$ "join_code"] ?? ""), host_ip: string(_rt.host_ip) };
+    var _bonds = mp_bond_save(); // MpMarriage.gml: only once there is a bond
+    if _bonds != undefined { _d.bonds = _bonds; }
+    var _ich = mp_ich_data(_live); // MpChests.gml
+    if _ich != undefined { _d.ichests = _ich; }
+    return _d;
+}
+
+// The role is only set aside here: deulo_mp_restore_role sets it once obj_ari exists.
+// A role picked on the title screen before loading wins, with its code and address.
+function deulo_mp_modsave_load(_data) {
+    var _rt = __deulo_multiplayer_runtime();
+    deulo_multiplayer_config_ensure_loaded();
+    _rt.pending_role = undefined;
+    mp_bond_load(_data);
+    mp_ich_load(_data); // MpChests.gml
+    if (!is_struct(_data) || deulo_mp_role() != "off") { return; }
+    var _code = _data[$ "join_code"];
+    if (is_string(_code)) { _rt.join_code = string_copy(string_trim(_code), 1, 32); }
+    var _ip = _data[$ "host_ip"];
+    if (is_string(_ip) && string_trim(_ip) != "") { _rt.host_ip = string_trim(_ip); }
+    var _role = _data[$ "role"];
+    if (_role == "host" || _role == "join") { _rt.pending_role = _role; }
+}
+
+function deulo_mp_restore_role() {
+    var _rt = __deulo_multiplayer_runtime();
+    var _p = _rt[$ "pending_role"];
+    if (_p == undefined) { return; }
+    _rt.pending_role = undefined;
+    deulo_mp_set_role(_p, true);
+}
+
+// Choosing Solo or a new code is not followed by a game save, so the file is written right away. Only in the
+// world: the automatic switch to Solo on the title screen (MpBoot) must not be remembered.
+function deulo_mp_modsave_write() {
+    if (!instance_exists(obj_ari)) { return; }
+    try {
+        var _dir = mmapi_mod_data_dir(DEULO_MP_MOD) + "/saves";
+        if (!directory_exists(_dir)) { directory_create(_dir); }
+        // Same file MMAPI uses for this save (prefix from the save path, mmapi_modsave.gml:30-44).
+        var _prefix = mmapi_modsave_prefix(exact_save_path(Game.unique_identifier, false));
+        save_json_file(mmapi_modsave_file(DEULO_MP_MOD, _prefix), deulo_mp_modsave_data(false));
+    } catch (_e) {
+        mmapi_log_warn(DEULO_MP_MOD, "could not remember the co-op role for this save: " + string(_e));
+        mmapi_log_flush(DEULO_MP_MOD);
+    }
+}
+
+// ---------------------------------------------------------------- window focus (Window.gml:36-66)
+
+// While the partner is connected, a window in the background must not stop the clock. The player's own
+// "pause_on_unfocus" stays as it is: the game saves the whole settings file whenever any setting changes, so a value
+// switched off for the session would be written to disk for good. Instead the pause the game sets on losing focus is
+// lifted again at once (the same two steps as on regaining focus). _check_partner: look at the relay status again.
+function deulo_mp_unfocus_tick(_check_partner) {
+    var _rt = __deulo_multiplayer_runtime();
+    if (_check_partner) { _rt.partner_up = mp_partner_connected(); }
+    if (_rt[$ "partner_up"] != true || !has_flag(PAUSE_STATUS, PauseStatus.WINDOW)) { return; }
+    PAUSE_STATUS = remove_flag(PAUSE_STATUS, PauseStatus.WINDOW);
+    if (SETTINGS.get("pause_audio_on_unfocus")) { tango_pause_all(false); }
+}
+
+function deulo_mp_apply_ip(_text) {
+    var _rt = __deulo_multiplayer_runtime();
+    var _s  = string_trim(string(_text));
+    if (_s == "") { return; }
+    _rt.host_ip        = _s;
+    _rt.config.host_ip = _s;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+    deulo_mp_write_control();
+    deulo_mp_modsave_write();
+}
+
+function deulo_mp_apply_join_code(_text) {
+    var _rt = __deulo_multiplayer_runtime();
+    var _s  = string_trim(string(_text));
+    if (string_length(_s) > 32) { _s = string_copy(_s, 1, 32); }
+    _rt.join_code        = _s;
+    _rt.config.join_code = _s;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+    deulo_mp_write_control();
+    deulo_mp_modsave_write();
+}
+
+function deulo_mp_apply_port(_text) {
+    var _rt = __deulo_multiplayer_runtime();
+    var _s  = string_trim(string(_text));
+    var _n  = deulo_mp_parse_port(_s);
+    if (_n == undefined) {
+        mmapi_log_warn(DEULO_MP_MOD, "'" + _s + "' is not a valid port; left unchanged");
+        mmapi_log_flush(DEULO_MP_MOD);
+        return;
+    }
+    _rt.port        = _n;
+    _rt.config.port = _n;
+    mmapi_config_write(DEULO_MP_MOD, DEULO_MP_CONFIG_VERSION, _rt.config);
+    deulo_mp_write_control();
+}
+
+function deulo_mp_parse_port(_text) {
+    var _len = string_length(_text);
+    if (_len == 0) { return undefined; }
+    for (var _i = 1; _i <= _len; _i++) {
+        if (string_pos(string_char_at(_text, _i), "0123456789") == 0) { return undefined; }
+    }
+    var _n = floor(real(_text));
+    if (_n < 1 || _n > 65535) { return undefined; }
+    return _n;
+}
+
+function deulo_mp_sanitize_instance(_s) {
+    var _out = "";
+    for (var _i = 1; _i <= string_length(_s); _i++) {
+        var _c = string_char_at(_s, _i);
+        if (string_pos(_c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") > 0) {
+            _out += _c;
+        }
+    }
+    return _out;
+}
+
+function deulo_mp_instance_label(_id) {
+    if (_id == undefined || _id == "") { return deulo_mp_str("instance_main"); }
+    return string(_id);
+}
+
+function deulo_mp_set_instance(_id) {
+    var _rt = __deulo_multiplayer_runtime();
+    _rt.instance_id = deulo_mp_sanitize_instance(string(_id));
+    deulo_mp_write_control();
+}
+
+function deulo_mp_cycle_instance() {
+    var _rt   = __deulo_multiplayer_runtime();
+    var _cur  = _rt[$ "instance_id"];
+    if (_cur == undefined) { _cur = ""; }
+    var _slots = ["", "p2", "p3", "p4"];
+    var _idx   = 0;
+    for (var _i = 0; _i < array_length(_slots); _i++) {
+        if (_slots[_i] == _cur) { _idx = _i; break; }
+    }
+    _idx = (_idx + 1) % array_length(_slots);
+    deulo_mp_set_instance(_slots[_idx]);
+}
+
+// Backup of the player's own farm before the first co-op session. One fixed file per role, written once and never
+// overwritten, so role changes no longer add a save to the Load list each time. The ident is digits only: the Load
+// list parses the file name and rebuilds the path from the digits (SaveManager.gml:57-69). The marker file in the
+// mod data keeps a vanished or unreadable .sav from being replaced by a later state. No "save complete" toast.
+#macro DEULO_MP_BACKUP_IDENT_HOST 1000000001
+#macro DEULO_MP_BACKUP_IDENT_JOIN 1000000002
+
+function deulo_mp_hard_save(_reason, _role) {
+    if (!instance_exists(obj_ari)) {
+        mmapi_log_info(DEULO_MP_MOD,
+            "hard save skipped (" + string(_reason) + "): not in-world");
+        mmapi_log_flush(DEULO_MP_MOD);
+        return false;
+    }
+
+    var _ok = false;
+    try {
+        var _ident  = (_role == "host") ? DEULO_MP_BACKUP_IDENT_HOST : DEULO_MP_BACKUP_IDENT_JOIN;
+        var _path   = exact_save_path(Game.unique_identifier, true, _ident);
+        var _dir    = mmapi_mod_data_dir(DEULO_MP_MOD);
+        var _marker = _dir + "/backup_" + string(Game.unique_identifier) + "_" + string(_role) + ".json";
+        if (file_exists(_path) || file_exists(_marker)) {
+            mmapi_log_info(DEULO_MP_MOD, "hard save kept (" + string(_reason) + "): backup exists");
+            mmapi_log_flush(DEULO_MP_MOD);
+            return true;
+        }
+        ARI.save_position = new LocationPosition(
+            CURRENT_LOCATION_ID, Vec2(obj_ari.x, obj_ari.y));
+        save_game(_path); // does not report a failure (SaveGame.gml:279-291): the game shows its own popup
+        _ok = file_exists(_path); // no marker for a save that did not land, or the backup would never be retried
+        if (_ok) {
+            if (!directory_exists(_dir)) { directory_create(_dir); }
+            save_json_file(_marker, { reason: string(_reason) });
+            mmapi_log_info(DEULO_MP_MOD, "hard save written (" + string(_reason) + ")");
+        } else {
+            mmapi_log_warn(DEULO_MP_MOD, "hard save missing after save_game (" + string(_reason) + ")");
+        }
+    } catch (_e) {
+        mmapi_log_warn(DEULO_MP_MOD,
+            "hard save failed (" + string(_reason) + "): " + string(_e));
+    }
+    mmapi_log_flush(DEULO_MP_MOD);
+    return _ok;
+}
+
+function deulo_mp_status_text() {
+    var _rt = __deulo_multiplayer_runtime();
+    if (deulo_mp_role() == "off") { return deulo_mp_str("status_solo"); }
+
+    var _fc = (_rt[$ "status_fc"] == undefined) ? 0 : _rt.status_fc;
+    if (_fc <= 0) {
+        deulo_mp_status_refresh();
+        _rt.status_fc = DEULO_MP_STATUS_READ_FRAMES;
+    } else {
+        _rt.status_fc = _fc - 1;
+    }
+
+    return (_rt[$ "status_text"] == undefined) ? deulo_mp_str("status_relay_off") : _rt.status_text;
+}
+
+function deulo_mp_status_refresh() {
+    var _rt   = __deulo_multiplayer_runtime();
+    var _path = mp_dir() + "/mp_status.json";
+
+    if (!file_exists(_path)) {
+        _rt.status_text     = deulo_mp_str("status_relay_off");
+        _rt.status_prev_hb  = undefined;
+        _rt.status_stale    = 0;
+        return;
+    }
+
+    var _data = try_read_json_file(_path, undefined, false);
+    if (!is_struct(_data)) {
+
+        return;
+    }
+
+    var _hb = _data[$ "hb"];
+    if (_hb != undefined && _hb == _rt[$ "status_prev_hb"]) {
+        _rt.status_stale = ((_rt[$ "status_stale"] == undefined) ? 0 : _rt.status_stale) + 1;
+    } else {
+        _rt.status_stale   = 0;
+        _rt.status_prev_hb = _hb;
+    }
+
+    if (_rt.status_stale >= DEULO_MP_STATUS_STALE_MAX) {
+        _rt.status_text = deulo_mp_str("status_relay_off");
+        return;
+    }
+
+    _rt.status_text = deulo_mp_status_format(_data);
+}
+
+function deulo_mp_status_format(_data) {
+    var _state = _data[$ "state"];
+    if (!is_string(_state)) { _state = "idle"; }
+
+    var _peers = _data[$ "peers"];
+    if (!deulo_mp_is_number(_peers)) { _peers = 0; }
+    _peers = floor(real(_peers));
+
+    if (_state == "connected")  { return deulo_mp_tr("status_connected_one", [deulo_mp_partner_name()]); }
+    if (_state == "listening")  { return (_peers > 0)
+        ? deulo_mp_tr("status_hosting", [deulo_mp_partner_name()]) : deulo_mp_str("status_hosting_waiting"); }
+    if (_state == "connecting") { return deulo_mp_str("status_connecting"); }
+    if (_state == "error") {
+        // The relay reports a fixed reason (RelayListener.StatusKeyFor); anything else gets the general text.
+        var _d = _data[$ "detail"];
+        if (_d == "wrong_code" || _d == "unreachable" || _d == "session_full" || _d == "steam_off" || _d == "steam_no_partner") { return deulo_mp_str("status_" + _d); }
+        return deulo_mp_str("status_error");
+    }
+    return deulo_mp_str("status_idle");
+}
+
+// The partner's name from the last state the relay passed on (MpManager mp_read_state).
+function deulo_mp_partner_name() {
+    var _p = global[$ "mp_partner"];
+    var _n = is_struct(_p) ? _p[$ "name"] : undefined;
+    return (is_string(_n) && _n != "") ? _n : deulo_mp_str("partner_unknown");
+}
+
+// For the start of a sentence: the fallback "your partner" gets a capital letter, a real name stays as it is.
+function deulo_mp_partner_name_start() {
+    var _n = deulo_mp_partner_name();
+    return (_n == deulo_mp_str("partner_unknown")) ? (string_upper(string_char_at(_n, 1)) + string_delete(_n, 1, 1)) : _n;
+}
+
+function deulo_mp_role_row(_menu) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("row_role")), DEULO_MP_ROW, true)
+        .set_tap_callback(deulo_mp_pick_role, []);
+    _element.text_label.set_max_width(50);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.RightIn, Align.Middle)
+        .set_x(-7)
+        .set_lut(COMMON_LUT)
+        .set_max_width(100);
+    _value.set_think_callback(function(_value) {
+        _value.set_text(deulo_mp_role_label(deulo_mp_role()));
+    }, [_value]);
+}
+
+function deulo_mp_ip_row(_menu) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("row_host_ip")), DEULO_MP_ROW, true)
+        .set_tap_callback(function() {
+            var _rt = __deulo_multiplayer_runtime();
+            text_input_popup(
+                ANCHOR.wrap_for_local(deulo_mp_str("popup_host_ip")),
+                string(_rt.host_ip),
+                120,
+                deulo_mp_apply_ip,
+                []);
+        }, []);
+    _element.text_label.set_max_width(70);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.RightIn, Align.Middle)
+        .set_x(-7)
+        .set_lut(COMMON_LUT)
+        .set_max_width(84);
+    _value.set_think_callback(function(_value) {
+        _value.set_text(string(__deulo_multiplayer_runtime().host_ip));
+    }, [_value]);
+}
+
+function deulo_mp_join_code_row(_menu) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("row_join_code")), DEULO_MP_ROW, true)
+        .set_tap_callback(function() {
+            var _rt = __deulo_multiplayer_runtime();
+            text_input_popup(
+                ANCHOR.wrap_for_local(deulo_mp_str(mp_is_host() ? "popup_join_code_host" : "popup_join_code")),
+                string(_rt[$ "join_code"] ?? ""),
+                120,
+                deulo_mp_apply_join_code,
+                []);
+        }, []);
+    _element.text_label.set_max_width(70);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.RightIn, Align.Middle)
+        .set_x(-7)
+        .set_lut(COMMON_LUT)
+        .set_max_width(84);
+    _value.set_think_callback(function(_value) {
+        var _c = string(__deulo_multiplayer_runtime()[$ "join_code"] ?? "");
+        _value.set_text(_c == "" ? deulo_mp_str("join_code_empty") : _c);
+    }, [_value]);
+}
+
+function deulo_mp_port_row(_menu) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("row_port")), DEULO_MP_ROW, true)
+        .set_tap_callback(function() {
+            var _rt = __deulo_multiplayer_runtime();
+            text_input_popup(
+                ANCHOR.wrap_for_local(deulo_mp_str("popup_port")),
+                string(_rt.port),
+                120,
+                deulo_mp_apply_port,
+                []);
+        }, []);
+    _element.text_label.set_max_width(92);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.RightIn, Align.Middle)
+        .set_x(-7)
+        .set_lut(COMMON_LUT)
+        .set_max_width(58);
+    _value.set_think_callback(function(_value) {
+        _value.set_text(string(__deulo_multiplayer_runtime().port));
+    }, [_value]);
+}
+
+function deulo_mp_interval_row(_menu) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("row_interval")), DEULO_MP_ROW, true)
+        .set_tap_callback(function() {
+            text_input_popup(
+                ANCHOR.wrap_for_local(deulo_mp_str("popup_interval")),
+                string(deulo_mp_sync_interval()),
+                120,
+                deulo_mp_apply_interval,
+                []);
+        }, []);
+    _element.text_label.set_max_width(92);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.RightIn, Align.Middle)
+        .set_x(-7)
+        .set_lut(COMMON_LUT)
+        .set_max_width(58);
+    _value.set_think_callback(function(_value) {
+        _value.set_text(string(deulo_mp_sync_interval()));
+    }, [_value]);
+}
+
+function deulo_mp_instance_row(_menu) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("row_instance")), DEULO_MP_ROW, true)
+        .set_tap_callback(deulo_mp_cycle_instance, []);
+    _element.text_label.set_max_width(92);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.RightIn, Align.Middle)
+        .set_x(-7)
+        .set_lut(COMMON_LUT)
+        .set_max_width(58);
+    _value.set_think_callback(function(_value) {
+        _value.set_text(deulo_mp_instance_label(__deulo_multiplayer_runtime().instance_id));
+    }, [_value]);
+}
+
+// A checkbox row like the game's own (SettingsMenu.gml:62-71).
+function deulo_mp_checkbox_row(_menu, _key, _getter, _tap) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str(_key)), DEULO_MP_ROW, true)
+        .set_tap_callback(_tap, []);
+    _element.text_label.set_x(18).set_max_width(141);
+
+    var _box = ANCHOR.sprite(_element)
+        .set_x(4)
+        .set_align(Align.LeftIn, Align.Middle);
+    _box.set_think_callback(function(_box, _getter) {
+        _box.set_sprite(_getter() ? spr_ui_generic_checkbox_on : spr_ui_generic_checkbox_off);
+    }, [_box, _getter]);
+    return _element;
+}
+
+// Label on top, the status below across the full width (as the game's button rows, SettingsMenu.gml:168-182):
+// the hints for a wrong code or an unreachable farm need more than one line.
+function deulo_mp_status_row(_menu, _label_key = "row_status", _text_fn = deulo_mp_status_text, _height = DEULO_MP_STATUS_ROW) {
+    var _element = _menu.element(ANCHOR.wrap_for_local(deulo_mp_str(_label_key)), _height, false);
+    _element.text_label.set_align(Align.LeftIn, Align.TopIn).set_y(2);
+
+    var _value = ANCHOR.text(_element)
+        .set_align(Align.LeftIn, Align.TopIn)
+        .set_xy(7, 13)
+        .set_lut(COMMON_LUT)
+        .set_max_width(_element.get_width() - 14);
+    _value.set_think_callback(function(_value, _text_fn) {
+        _value.set_text(_text_fn());
+    }, [_value, _text_fn]);
+}
+
+function deulo_mp_open_category() {
+    var _rt   = __deulo_multiplayer_runtime();
+    var _menu = _rt.menu;
+    if (_menu == undefined) { return; }
+
+    deulo_multiplayer_config_ensure_loaded();
+    var _role = deulo_mp_role();
+
+    _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("subtitle")), DEULO_MP_NOTE_ROW, false);
+    deulo_mp_status_row(_menu);
+    if _role != "off" { deulo_mp_status_row(_menu, "row_bond", mp_bond_text, DEULO_MP_BOND_ROW); }
+    deulo_mp_role_row(_menu);
+    if (_role == "join" && !deulo_mp_steam_enabled()) { deulo_mp_ip_row(_menu); }
+    if (_role != "off")  { deulo_mp_join_code_row(_menu); }
+    if (_role != "off")  { deulo_mp_checkbox_row(_menu, "row_steam", deulo_mp_steam_enabled, deulo_mp_toggle_steam); }
+    if (_role != "off")  { deulo_mp_checkbox_row(_menu, "row_show_status", deulo_mp_indicator_enabled, deulo_mp_toggle_indicator); }
+    if (_role != "host") {
+        _menu.element(ANCHOR.wrap_for_local(deulo_mp_str("note_hard_save")), DEULO_MP_NOTE_ROW, false);
+    }
+
+    _rt.advanced_node = undefined; // no "Advanced" toggle any more: port and sync interval are always shown
+    deulo_mp_port_row(_menu);
+    deulo_mp_interval_row(_menu);
+    // Test lab only: a second game on one PC, and joining without taking over the host's world (breaks the day sync).
+    if (_rt.lab) {
+        deulo_mp_instance_row(_menu);
+        deulo_mp_checkbox_row(_menu, "row_sync_world", deulo_mp_sync_world_enabled, deulo_mp_toggle_sync_world);
+    }
+}
+
+function deulo_mp_menu_refresh() {
+    __deulo_multiplayer_runtime().menu_dirty = true;
+}
+
+// Rebuild the open Co-op tab the way a tap on the tab does (SettingsMenu.gml:11-21). Called from the frame, and only
+// once no popup is open: the role popup is still inside its button callback when the role changes.
+function deulo_mp_menu_redraw_tick() {
+    var _rt = __deulo_multiplayer_runtime();
+    if (_rt[$ "menu_dirty"] != true) { return; }
+    var _m = _rt[$ "menu"];
+    if (_m == undefined || _m[$ "active_page"] != DEULO_MP_CATEGORY) { _rt.menu_dirty = false; return; }
+    if (ANCHOR.get_menu(Menu.Popup) != undefined) { return; }
+    _rt.menu_dirty = false;
+    if (_m.option_scroller != undefined) { _m.option_scroller.free(); }
+    _m.option_pilot.reset();
+    _m.option_scroller = create_scroller(_m.journal.right_full_body);
+    _m.option_scroller.subscribe_to_pilot(_m.option_pilot, 19, 3);
+    deulo_mp_open_category();
+    ANCHOR.set_active_pilot(_m.option_pilot);
+    // After ticking Advanced the page would start at the top with the new rows out of sight: keep the selection on the
+    // Advanced row and scroll to the end, where the rows appeared (the game's own scroller follows the selection the same way).
+    if (_rt[$ "menu_follow_advanced"] == true) {
+        _rt.menu_follow_advanced = false;
+        if (_rt[$ "advanced_node"] != undefined) { _m.option_pilot.try_force_select(_rt.advanced_node); }
+        _m.option_scroller.scroll_by_amount(10000);
+    }
+}
+
+function deulo_mp_on_menu_opened(_ctx) {
+    if (!is_struct(_ctx)) { return; }
+    // Back on the title screen (Game.gml:58, no restart): the frame does not run there, so the session ends here.
+    // The next save loaded must not inherit this session's role and baselines. A role chosen on the title
+    // afterwards (Settings, Co-op) still counts.
+    if (_ctx[$ "kind"] == Menu.Title) {
+        global.mp_last_state = undefined;
+        mp_bond_load(undefined); // the next save brings its own bond (or none); a running ceremony ends first
+        global.mp_fade = undefined; // the game was torn down, its fader and load sequence are new
+        mp_qhold_release(); // the frame does not run on the title: a held quest-area scene would keep its target at -7777 for the next save
+        if (deulo_mp_role() != "off") { deulo_mp_set_role("off"); }
+        return;
+    }
+    if (_ctx[$ "kind"] != Menu.Settings) { return; }
+
+    var _menu = _ctx[$ "menu"];
+    if (_menu == undefined) { return; }
+    if (_menu[$ "categories"] == undefined) { return; }
+
+    var _rt = __deulo_multiplayer_runtime();
+    _rt.menu = _menu;
+    mp_presence_hook_exit(_menu);
+
+    if (_menu.categories[$ DEULO_MP_CATEGORY] != undefined) { return; }
+
+    try {
+        _menu.categories[$ DEULO_MP_CATEGORY] = _menu.create_category(
+            DEULO_MP_CATEGORY,
+            deulo_mp_open_category,
+            spr_ui_journal_settings_icon_gameplay);
+    } catch (_err) {
+        mmapi_log_warn(DEULO_MP_MOD, "could not add the tab: " + string(_err));
+        mmapi_log_flush(DEULO_MP_MOD);
+    }
+}
+
+function deulo_mp_on_menu_closed(_ctx) {
+    if (!is_struct(_ctx)) { return; }
+    mp_hook_menu_closed(_ctx); // MpHooks.gml: marks what the closed menu may have changed
+    if (_ctx[$ "kind"] != Menu.Settings) { return; }
+    var _rt = __deulo_multiplayer_runtime();
+    _rt.menu = undefined;
+}
+
+function deulo_mp_local_missing(_value, _ctx) {
+    if (!is_struct(_ctx)) { return undefined; }
+    if (_ctx[$ "key"] == "misc_local/mp_bed_wait")        { return deulo_mp_str("bed_wait"); }
+    if (_ctx[$ "key"] == "misc_local/mp_bed_waiting")     { return deulo_mp_str("bed_waiting"); }
+    if (_ctx[$ "key"] == "misc_local/mp_ask_out")         { return deulo_mp_str("ask_out"); }
+    if (_ctx[$ "key"] == "misc_local/mp_vow_yes")         { return deulo_mp_str("vow_yes"); }
+    if (_ctx[$ "key"] == "misc_local/mp_vow_no")          { return deulo_mp_str("vow_no"); }
+    if (_ctx[$ "key"] == "misc_local/" + DEULO_MP_CATEGORY) { return deulo_mp_str("category"); }
+    return undefined;
+}

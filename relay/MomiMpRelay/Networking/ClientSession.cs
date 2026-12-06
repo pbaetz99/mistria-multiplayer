@@ -1,0 +1,45 @@
+using MomiMpRelay.Crash;
+using System.Threading.Channels;
+using MomiMpRelay.Models;
+
+namespace MomiMpRelay.Networking;
+
+sealed class ClientSession : IDisposable
+{
+    public readonly IRelayPeer Peer;
+    public volatile string? PlayerId;
+
+    public readonly Channel<IRelayMessage> Outbox = Channel.CreateBounded<IRelayMessage>(
+        new BoundedChannelOptions(2) { FullMode = BoundedChannelFullMode.DropOldest });
+
+    public readonly Channel<RelayPacket> Inbox = Channel.CreateBounded<RelayPacket>(
+        new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.Wait });
+    public readonly SemaphoreSlim WriteLock = new(1, 1);
+    public bool MismatchLogged;
+    public readonly IntervalGate CrashGate = CrashIntake.NewSessionGate();
+    // Never disposed: work that outlives the session must still be able to read the token.
+    readonly CancellationTokenSource _closed = new();
+
+    /// <summary>Cancelled when the session ends; stops its snapshot job and its read loop.</summary>
+    public CancellationToken Closed => _closed.Token;
+
+    /// <summary>Set for carriers that want states on change and at most 10/s (Steam); null sends every update.</summary>
+    public readonly StateSendGate? Gate;
+
+    public ClientSession(IRelayPeer peer)
+    {
+        Peer = peer;
+        if (peer.ThrottlesStates)
+            Gate = new StateSendGate(TimeSpan.FromMilliseconds(100));
+    }
+
+    public bool Push(IRelayMessage message) => Outbox.Writer.TryWrite(message);
+
+    public void Dispose()
+    {
+        _closed.Cancel();
+        Inbox.Writer.TryComplete();
+        Outbox.Writer.TryComplete();
+        WriteLock.Dispose();
+    }
+}

@@ -1,0 +1,250 @@
+Fields of Mistria zu zweit – Einrichtung unter Windows
+=====================================================
+
+In diesem Ordner:
+- Setup.bat          = die Einrichtung: einmal doppelklicken, fertig
+- Uninstall.bat      = macht alles wieder rückgängig (deine Spielstände bleiben)
+- Multiplayer        = der Mod
+- MomiMpRelay.exe    = das Verbindungsprogramm (braucht keine Installation, läuft unsichtbar)
+- MomiMpRelay-mit-Fenster.exe = dasselbe mit sichtbarem Fenster, nur zum Zusehen bei Problemen
+- VERSION.txt        = Stand des Mods. Passen die Stände bei euch nicht zusammen, sagt dir das Spiel Bescheid.
+
+Dauer: etwa 15 Minuten. Hast du schon eine ältere Version: nur "Update auf 5.2 beta 3" (10 Minuten).
+
+
+Update auf 5.2 beta 3 (Test, wenn ihr schon 5.2 beta 2 oder eine ältere 5.2 habt)
+-----------------------------------------------------------------------------
+Das ist ein Test-Stand. Vorher die Spielstände kopieren (Windows-Taste + R, eingeben: %LOCALAPPDATA%\FieldsOfMistria,
+den Ordner "saves" auf den Desktop kopieren). Ihr beide braucht denselben Stand (VERSION.txt: "Mod 5.2.0-beta3").
+1. Das Spiel schließen.
+2. ALLE Verbindungsprogramme beenden, also jede MomiMpRelay*.exe (MomiMpRelay.exe und MomiMpRelay-mit-Fenster.exe):
+   Task-Manager öffnen (Strg+Umschalt+Esc) > Reiter "Details" > jede MomiMpRelay*.exe anklicken > "Task beenden", bis keine
+   mehr in der Liste steht. Läuft noch eine alte, blockiert sie den Port und das neue Programm startet nicht richtig.
+3. Ersetzen, jeweils durch die Dateien aus diesem Paket:
+   - im Spielordner (Steam > Rechtsklick auf das Spiel > Verwalten > Lokale Dateien durchsuchen) den Ordner mods\Multiplayer
+     löschen und den neuen "Multiplayer" hineinkopieren;
+   - MomiMpRelay.exe und MomiMpRelay-mit-Fenster.exe an den Ort der alten kopieren und die alten ersetzen (am selben Ort
+     bleibt die Autostart-Verknüpfung gültig; nach Setup.bat ist das %LOCALAPPDATA%\MistriaMultiplayer).
+4. MOMI noch einmal ausführen ("Install").
+5. EIN Verbindungsprogramm starten: MomiMpRelay.exe einmal doppelklicken (es öffnet sich kein Fenster, das ist richtig).
+   Nie zwei gleichzeitig.
+6. Das Spiel starten und auf "Continue" klicken. Meldet das Spiel "Your co-op mod doesn't match ...", hat einer von euch noch
+   den alten Stand.
+
+Neu in 5.2 beta 3:
+- Alles gleicht sich schneller ab: Tiere, Truhen in anderen Räumen und in den Dorfhäusern, Tische und Regale, Heirat.
+- Unter dem Gold steht, ob die andere verbunden ist (abschaltbar im Co-op-Menü).
+- Das Namensschild erscheint nur noch, wenn du mit der Maus auf die andere zeigst (Gamepad: wenn sie dein Interaktionsziel ist)
+  und kurz, wenn sie in deiner Nähe auftaucht.
+- Weniger Fehlstarts: kein doppeltes Laden beim Beitritt, und Ereignisse gehen beim Speichern der Einstellungen nicht mehr verloren.
+- Steam bleibt aus (Häkchen "Play over Steam" nicht setzen).
+- Nichts davon ist schon im Spiel getestet. Das ist der Zweck. Auffälliges mit Uhrzeit aufschreiben; relay.log und der Ordner
+  crash_reports (beide in %LOCALAPPDATA%\FieldsOfMistria\momi_mp) helfen. Zurück auf beta 2: das alte Paket auf dieselbe Weise wieder einspielen.
+
+
+Update auf 5.2 beta (Test, wenn du schon 5.1.2 oder eine ältere Version hast)
+-----------------------------------------------------------------------------
+Das ist ein Test-Stand. Vorher die Spielstände kopieren (Windows-Taste + R, eingeben: %LOCALAPPDATA%\FieldsOfMistria,
+den Ordner "saves" auf den Desktop kopieren). Ihr beide braucht denselben Stand (VERSION.txt: "Mod 5.2.0-beta1").
+1. Das Spiel schließen.
+2. Das Verbindungsprogramm beenden: Task-Manager öffnen (Strg+Umschalt+Esc) > Reiter "Details" > MomiMpRelay.exe
+   anklicken > "Task beenden". (Es hat kein Fenster, deshalb muss es so beendet werden.)
+3. Im Spielordner (Steam > Rechtsklick auf das Spiel > Verwalten > Lokale Dateien durchsuchen) den Ordner
+   mods\Multiplayer löschen und den neuen "Multiplayer" aus diesem Paket hineinkopieren.
+4. MomiMpRelay.exe und MomiMpRelay-mit-Fenster.exe aus diesem Paket an den Ort der alten MomiMpRelay.exe kopieren und die
+   alte ersetzen (am selben Ort bleibt deine Autostart-Verknüpfung gültig). Hast du nur den Setup.bat-Weg benutzt:
+   der Ort ist %LOCALAPPDATA%\MistriaMultiplayer.
+5. MOMI noch einmal ausführen ("Install"), siehe Schritt 4 unten.
+   Setup.bat ersetzt Schritte 3 bis 5 selbst, ist aber noch nie auf einem echten Windows gelaufen; nimm es nur, wenn du
+   schon mit Setup.bat eingerichtet hast. Hast du von Hand eingerichtet, bleib bei den Schritten oben.
+6. MomiMpRelay.exe einmal doppelklicken (es öffnet sich kein Fenster, das ist richtig). Willst du zusehen: stattdessen
+   MomiMpRelay-mit-Fenster.exe doppelklicken, aber nur eines von beiden gleichzeitig (das unsichtbare vorher beenden, Schritt 2),
+   und das Fenster danach wieder schließen und die unsichtbare Version starten.
+7. Das Spiel starten und auf "Continue" klicken. Fertig. Meldet das Spiel "Your co-op mod doesn't match ...", hat einer von
+   euch noch den alten Stand.
+
+Neu in 5.2 beta:
+- Läuft ruhiger, kein Ruckeln mehr alle paar Sekunden.
+- Die andere ist eine Person: Namensschild, Meldungen wenn sie kommt, geht oder die Verbindung weg ist, "Waiting for ..."
+  am Tagesende. Zurück zum Titel fragt der Gastgeber "Close the farm?".
+- Beitritt und jeder Morgen laufen hinter einem Ladebild. Story-Szenen warten, bis die andere da ist.
+- Haus und Deko (Erweiterung, Obergeschoss, Fassade, Tapete, Boden, Teppiche, Dinge auf Tischen) gleichen sich ab.
+- Heirat zwischen euch beiden (Ask Out, Antrag mit Ring, Hochzeit mit Kuss). Nur wenn ihr es selbst anstoßt.
+- Steam als zweiter Weg ("Play over Steam" im Co-op-Menü) ist eingebaut, aber aus. Lass das Häkchen aus, dann läuft alles wie bisher.
+- Nichts davon ist schon im Spiel getestet. Das ist der Zweck. Auffälliges (Schwarzbild das bleibt, Hänger, Abstürze)
+  mit Uhrzeit aufschreiben; die Dateien relay.log und der Ordner crash_reports (beide in %LOCALAPPDATA%\FieldsOfMistria\momi_mp)
+  helfen. Zurück auf 5.1.2: das alte Paket auf dieselbe Weise wieder einspielen.
+
+
+Update auf 5.1.2 (wenn du schon 5.1 oder eine ältere Version hast)
+------------------------------------------------------------------
+1. Das Spiel schließen.
+2. Das Verbindungsprogramm beenden: Task-Manager öffnen (Strg+Umschalt+Esc) > Reiter "Details" > MomiMpRelay.exe
+   anklicken > "Task beenden". (Seit 5.1 hat es kein Fenster, deshalb muss es so beendet werden.)
+3. Den Ordner ...\Fields of Mistria\mods\Multiplayer löschen und den neuen aus diesem Paket hineinkopieren.
+4. Die alte MomiMpRelay.exe durch die neue ersetzen, am selben Ort (dann gilt deine Autostart-Verknüpfung weiter).
+5. MOMI noch einmal ausführen ("Install").
+6. Die neue MomiMpRelay.exe einmal doppelklicken (es öffnet sich kein Fenster, das ist richtig).
+7. Das Spiel starten und auf "Continue" klicken. Fertig. VERSION.txt muss bei euch beiden gleich sein.
+
+Neu in 5.1.2:
+- Weniger Abstürze und Hänger: beim Laden der Farm des anderen, in Ställen, bei offenen Kisten und im Bett.
+- Beendet die andere ihr Spiel, wartet deins nicht mehr ewig auf sie.
+- Stürzt das Spiel ab, geht der Fehlerbericht von allein an den anderen PC (siehe "Absturzberichte").
+- Das Verbindungsprogramm schreibt eine Protokolldatei (siehe "Wenn es nicht klappt").
+
+
+Update auf 5.1 (wenn du schon eine ältere Version hast)
+-------------------------------------------------------
+1. Das schwarze Fenster "MomiMpRelay" schließen (das alte Verbindungsprogramm).
+2. Den Ordner ...\Fields of Mistria\mods\Multiplayer löschen und den neuen aus diesem Paket hineinkopieren.
+3. Die alte MomiMpRelay.exe durch die neue ersetzen, am selben Ort (dann gilt deine Autostart-Verknüpfung weiter).
+   Die neue einmal doppelklicken. Es öffnet sich kein Fenster mehr, das ist richtig.
+4. MOMI noch einmal ausführen ("Install").
+5. Weiter bei "Gemeinsam neu anfangen" weiter unten.
+
+Neu in 5.1:
+- Jede schläft im eigenen Bett oder ihr teilt das Doppelbett. Doch noch nicht müde: E drücken oder loslaufen.
+- Zur Partnerin gehen und E: "Give Item" (etwas schenken) oder "Kiss".
+- Ihr lauft nicht mehr durcheinander durch.
+- Zwischensequenzen seht ihr beide und gemeinsam. Kommt eine allein zu einem Story-Ereignis, wartet es
+  ("Waiting for ... to arrive..."), bis die andere da ist.
+- Kein schwarzes Fenster mehr, und der Spielstand merkt sich, wer Gastgeber und wer Gast ist.
+
+
+Dauer: etwa 5 Minuten.
+
+
+Der schnelle Weg: Setup.bat
+---------------------------
+1. Fields of Mistria über Steam installieren und einmal starten, bis das Titelbild kommt. Dann das Spiel beenden.
+2. Dieses Paket ganz entpacken (Rechtsklick auf das ZIP > "Alle extrahieren"), nicht aus dem ZIP heraus starten.
+3. Setup.bat doppelklicken. Es läuft in einem Fenster und erklärt jeden Schritt. Es
+   - sichert deine Spielstände (Kopie in %LOCALAPPDATA%\MistriaMultiplayer\backups),
+   - kopiert den Mod in den Spielordner,
+   - lädt MOMI (das Programm, das Mods ins Spiel einbaut, etwa 130 MB) von der offiziellen GitHub-Seite
+     und prüft die Datei mit einer festen Prüfsumme,
+   - baut den Mod ein,
+   - legt das Verbindungsprogramm in den Autostart und startet es.
+   Windows Defender, SmartScreen und die Firewall bleiben unberührt. Es wird nichts außerhalb deines
+   Benutzerkontos geändert.
+4. Am Ende steht "Fertig". Weiter mit Schritt 6 unten ("Im Spiel verbinden").
+
+Nach jedem Spiel-Update von Fields of Mistria: Setup.bat noch einmal doppelklicken. Das ist gefahrlos.
+Kommt ein neues Paket (neuer Mod-Stand): neu entpacken und Setup.bat doppelklicken, bei euch beiden.
+
+Klappt Setup.bat nicht, steht im Fenster, woran es lag. Dann die Schritte von Hand (unten), oder schick mir
+die Datei %LOCALAPPDATA%\MistriaMultiplayer\momi-log.txt.
+
+Wieder entfernen: Uninstall.bat doppelklicken.
+
+
+Von Hand (nur wenn Setup.bat nicht geht)
+========================================
+
+
+1. Spiel einmal starten
+-----------------------
+Fields of Mistria über Steam installieren, einmal starten, bis das Titelbild kommt, dann beenden.
+
+
+2. Spielstände sichern (nur beim ersten Mal)
+---------------------------------------------
+Windows-Taste + R drücken, eingeben:  %LOCALAPPDATA%\FieldsOfMistria
+Den Ordner "saves" an einen sicheren Ort kopieren (z. B. auf den Desktop).
+
+
+3. Mod in den Spielordner legen
+-------------------------------
+Steam > Bibliothek > Rechtsklick auf "Fields of Mistria" > Verwalten > Lokale Dateien durchsuchen.
+Im geöffneten Ordner einen neuen Ordner "mods" anlegen (falls es ihn noch nicht gibt).
+Den Ordner "Multiplayer" aus diesem Paket hinein kopieren.
+Ergebnis: ...\Fields of Mistria\mods\Multiplayer
+
+
+4. MOMI herunterladen und ausführen
+-----------------------------------
+MOMI ist das Programm, das Mods ins Spiel einbaut. Offizielle Seite:
+https://github.com/Garethp/Mods-of-Mistria-Installer/releases/tag/v0.18.0
+Dort unter "Assets" die Datei "ModsOfMistriaInstaller.exe" laden (ca. 200 MB).
+Starten. Meldet Windows "Der Computer wurde durch Windows geschützt":
+"Weitere Informationen" > "Trotzdem ausführen".
+In MOMI auf "Install" klicken und warten, bis es fertig meldet.
+Wichtig: Nach jedem Spiel-Update und nach jedem neuen Mod-Paket MOMI noch einmal ausführen.
+
+
+5. Verbindungsprogramm in den Autostart legen (einmalig)
+--------------------------------------------------------
+Das Programm hat kein Fenster. Es läuft unsichtbar im Hintergrund und startet mit Windows.
+Rechtsklick auf MomiMpRelay.exe > "Verknüpfung erstellen". Dann Windows-Taste + R, eingeben:  shell:startup
+In den Ordner, der sich öffnet, die neue Verknüpfung ziehen.
+Dann die Verknüpfung dort einmal doppelklicken (oder Windows neu starten).
+Fragt die Windows-Firewall nach: "Zugriff zulassen".
+Auch hier kann "Windows hat den PC geschützt" kommen: "Weitere Informationen" > "Trotzdem ausführen".
+Ab dann musst du nur noch das Spiel starten. Ein zweiter Doppelklick schadet nicht: es läuft immer nur eins.
+
+
+6. Im Spiel verbinden
+---------------------
+Spiel starten. Neues Spiel mit deiner eigenen Figur anlegen (oder deinen Spielstand laden).
+Dann: Esc > Zahnrad (Einstellungen) > "Co-op". Dort:
+- Farm: anklicken und "Join a farm" wählen.
+- Host's address: anklicken und  192.168.1.10  eintragen (seine Adresse im gemeinsamen WLAN). Bestätigen.
+  Seid ihr nicht im selben WLAN: seine Tailscale-Adresse, siehe unten.
+- Invite code: anklicken, den gemeinsamen Code eintragen, den er dir sagt. Confirm.
+Oben unter "Status" steht dann "On ...'s farm" mit seinem Namen. Seine Welt kommt nach spätestens 20 Sekunden.
+Das alles merkt sich dein Spielstand. Ab dann reicht "Continue", die Verbindung kommt von selbst.
+Allein spielen: "Farm" auf "Solo" stellen.
+
+
+Gemeinsam neu anfangen (ab 5.1)
+-------------------------------
+Ihr legt beide einen neuen Spielstand an und spielt das Intro zusammen. Euer alter Spielstand bleibt erhalten.
+1. Spiel starten. Auf dem Titelbild: Settings > "Co-op" > Farm:
+   er wählt "Open my farm", du wählst "Join a farm" (Host's address und Invite code wie oben).
+2. Zurück zum Titelbild, beide "New Game". Jede legt ihre eigene Figur und ihren Geburtstag an.
+3. Das Intro läuft bei euch im Gleichschritt. Ist eine schneller, steht dort "Waiting for ... to arrive...",
+   bis die andere aufholt. Jede sucht sich später ihr eigenes Haustier aus.
+4. Ab dann reicht "Continue": die Verbindung kommt von selbst.
+Fehlt der Reiter "Co-op" auf dem Titelbild: das neue Spiel trotzdem anfangen und direkt nach der Figur
+Esc > Zahnrad > "Co-op" wählen, und ihm Bescheid sagen.
+
+Wenn ihr nicht im selben WLAN seid: Tailscale
+---------------------------------------------
+Tailscale verbindet eure Rechner sicher übers Internet.
+1. tailscale.com > Download für Windows, installieren, anmelden.
+2. Er gibt dir seinen PC in seinem Tailscale frei (Einladung oder "Share").
+3. Als Host's address seine Tailscale-Adresse eintragen (beginnt mit 100.).
+
+
+Gut zu wissen
+-------------
+- Die gemeinsame Welt liegt bei ihm. Du hast deine eigene Figur, dein Inventar und deine Werkzeuge.
+- Geld ist eine gemeinsame Kasse. Was einer verdient oder ausgibt, sieht der andere sofort.
+- Schlafen: Ihr geht beide ins Bett. Wer zuerst schläft, sieht beim Tagesende "Waiting for <Name>..." und wartet
+  auf den anderen. Wer um 2:00 Uhr noch wach ist, wird ohnmächtig (wie im normalen Spiel).
+  Danach startet der neue Tag bei euch beiden.
+- Gegenstände am Boden bleiben über Nacht liegen.
+- Spielst du später allein, ändert das nur deinen eigenen Spielstand, nicht die gemeinsame Welt.
+- Gehst du zurück zum Titelbild, bist du erst einmal "Solo". Beim Laden verbindet der Spielstand wieder.
+
+
+Absturzberichte
+---------------
+Stürzt das Spiel ab, schickt das Verbindungsprogramm den Fehlerbericht von allein an seinen PC, über eure
+eigene Verbindung (nichts geht ins Internet). Du musst nichts tun. Ist er gerade nicht verbunden, geht der
+Bericht beim nächsten Verbinden raus. Er enthält deinen Windows-Benutzernamen (in Dateipfaden) und deine
+Spieleinstellungen, und er bleibt auf euren beiden PCs.
+
+
+Wenn es nicht klappt
+--------------------
+- "Co-op helper isn't running": Die Verknüpfung im Autostart-Ordner doppelklicken (Schritt 5).
+  Das heißt: MomiMpRelay.exe läuft nicht. Nachsehen: Task-Manager > Details > MomiMpRelay.exe. Fehlt sie, die
+  MomiMpRelay.exe doppelklicken (bei "Windows hat den Start des PCs geschützt": Weitere Informationen > Trotzdem ausführen).
+  Was das Programm gemacht hat, steht in %LOCALAPPDATA%\FieldsOfMistria\momi_mp\relay.log (Start, Ende, Fehler); bei Rückfragen mitschicken.
+- "Invite code doesn't match": Den Code bei ihm im Co-op-Menü nachsehen und genau so eintragen.
+- "Can't reach the farm": Stimmt Host's address? Läuft bei ihm das Spiel mit "Open my farm"?
+- Kein Mod im Spiel (kein Reiter "Co-op"): MOMI noch einmal ausführen.
+- Im Spiel erscheint "Your co-op mod doesn't match ...": Ihr habt verschiedene Mod-Stände. Das neuere Paket
+  auf beiden PCs installieren (Setup.bat). Gespielt werden kann trotzdem, aber manches stimmt dann nicht.

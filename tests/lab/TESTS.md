@@ -1,0 +1,1178 @@
+# Labortests (Mehrspieler-Mod)
+
+Ausführen mit `tools/lab-up.sh` (beide Spiele, Rollen, Relays), Aufrufe über `tools/mmapi.py <a|b> <fn> [args]`
+und die Spielkonsole `tools/lab.sh cmd <a|b> "<zeile>"`. a = Host, b = Joinerin. Hilfsfunktionen: `mod/gml/MpLab.gml`.
+
+## Tagesende und Boden (05.12.2026)
+
+### Beide schlafen
+- Schritte: Host schläft zuerst (Bett, `e`, `e`). Auf seinem Tagesende-Bild steht „Waiting for <Name von b>...“ (Zweig feat/presence; vorher „Waiting...“) und `e` tut nichts. Ihre Uhr läuft weiter (`clk` in ihrer out.json steigt, springt nicht auf 2:00). Dann sie: `lab.sh cmd b "clock jump 25 55"`, sie wird um 2:00 ohnmächtig.
+- Erwartet: Sein Knopf wird wieder „Next Day“. Beide `e`: beide gleicher `cal`, keine Laufzeitfehler, sie übernimmt seine Welt.
+
+### Versandkiste zahlt einmal
+- Schritte: beide auf der Farm, `mmapi.py b mp_lab_find_chest 40` (Versandkiste), `mp_lab_chest_set <cx> <cy> 0 basic_wood 5` auf b, auf a mit `mp_lab_chest_get` prüfen. Dann `lab.sh cmd a "clock jump 25 50"`, beide ohnmächtig, beide Next Day.
+- Erwartet: Gold bei beiden 50 + 10 (Holz 2 je Stück), nicht +20 und nicht +0.
+
+### Gegenstände über Nacht
+- Schritte: Host wirft im Haus einen Stapel (`g`, sofort weggehen), beide schlafen.
+- Erwartet: am Morgen `mp_lab_ground_all` bei beiden gleich (Stapel liegt bei beiden).
+
+## Story und Fortschritt: Quests, Anschlagbrett, Abgabekisten, Ansehen, T2R-Weltfakten, Briefe, Zwischensequenzen (Szenen-Historie)
+
+### T1 Quest-Brief doppelt gelesen (museum_donation_wanted)
+- Schritte: Voraussetzung: lab-up.sh ist gelaufen (a=Host, b=Joinerin, verbunden), der MMAPI-Agent ist auf beiden an, und beide haben die Quest weder aktiv noch erledigt.
+1. tools/lab.sh cmd a "send_letter museum_donation_wanted"
+2. tools/lab.sh cmd b "send_letter museum_donation_wanted"
+3. tools/mmapi.py a mp_lab_story "" museum_donation_wanted "" "" → Gold G notieren.
+4. tools/mmapi.py a mp_lab_read_letter museum_donation_wanted
+5. 3 s warten. tools/mmapi.py b mp_lab_story "" museum_donation_wanted "" ""
+6. tools/lab.sh cmd a "quest progress museum_donation_wanted". Danach tools/lab.sh key a e (schließt das Belohnungsfenster).
+7. 3 s warten. mp_lab_story auf a und b.
+8. tools/mmapi.py b mp_lab_read_letter museum_donation_wanted
+9. 3 s warten. mp_lab_story auf a und b.
+- Erwartet: Schritt 5, b: stage 0. Schritt 7, a und b: stage "none", done true, gold G+100 auf beiden. Schritt 8 nach dem Fix: "already read"; in Schritt 9 bleibt b bei stage "none", done true, gold G+100. Heute (Fehler): Schritt 8 meldet "read", und b hat stage 0 bei gleichzeitig done true. Ein weiteres `quest progress museum_donation_wanted` auf b brächte dann G+200 auf a.
+
+### T2 Szene der Joinerin schaltet beim Host frei (Samstagsmarkt)
+- Schritte: 1. tools/mmapi.py a mp_lab_story repair_the_bridge_pt_2 "" "" saturday_market_unlocked und dasselbe auf b. Beide müssen seen false haben.
+2. tools/lab.sh cmd b "fulfill_requirement saturday_market_unlocked"
+3. 5 s warten.
+4. tools/mmapi.py a mp_lab_story repair_the_bridge_pt_2 "" "" saturday_market_unlocked
+5. tools/mmapi.py b mp_lab_story repair_the_bridge_pt_2 "" "" saturday_market_unlocked
+- Erwartet: b: seen true, fact 1, req true. a nach dem Fix: seen true, fact 1, req true. Heute (Fehler) bei a: fact 1, aber seen false und req false. Der Host bekommt die Freischaltung nie.
+
+### T3 Zauber aus einer Host-Szene erreicht die Joinerin
+- Schritte: 1. tools/mmapi.py b mp_lab_story post_water_seal "" summon_rain "" → spell false, mana_max M notieren.
+2. tools/lab.sh cmd a "mist run post_water_seal"
+3. 8 s warten. tools/lab.sh key a Escape, 1 s warten, tools/lab.sh key a e (Szene überspringen, ja).
+4. 6 s warten. tools/mmapi.py a mp_lab_story post_water_seal "" summon_rain ""
+5. tools/mmapi.py b mp_lab_story post_water_seal "" summon_rain ""
+- Erwartet: a: seen true, spell true, mana_max ≥ 8. b nach dem Fix: seen true, spell true, mana_max ≥ max(M,8), ohne Tageswechsel. Heute (Fehler) bei b: seen false und spell false. Nach dem nächsten Tageswechsel wird seen true, spell bleibt aber für immer false.
+
+### T4 Zweiter Quest-Brief setzt die Etappe zurück (repair_the_mill)
+- Schritte: 1. tools/lab.sh cmd a "quest start repair_the_mill"
+2. 3 s warten. tools/mmapi.py b mp_lab_story "" repair_the_mill "" "" → stage 0.
+3. tools/lab.sh cmd a "quest progress repair_the_mill"
+4. 3 s warten. mp_lab_story auf a und b → beide stage 1.
+5. tools/lab.sh cmd b "send_letter repair_the_mill"
+6. 2 s warten. tools/mmapi.py b mp_lab_read_letter repair_the_mill
+7. 3 s warten. mp_lab_story auf a und b.
+- Erwartet: Nach dem Fix meldet Schritt 6 "already read", und in Schritt 7 stehen a und b auf stage 1. Heute (Fehler): "read", b auf stage 0, a auf stage 1. Der Rücksprung wird nicht gemeldet; die Etappe muss doppelt gemacht werden.
+
+### T5 Angenommener Auftrag verschwindet vom zweiten Anschlagbrett
+- Schritte: 1. tools/mmapi.py b global.__request_board.to_array → ersten Eintrag als Q notieren. Ist die Liste leer, den Test auf einen anderen Tag verschieben (ab Tag 2 gibt es Zufallsaufträge).
+2. tools/mmapi.py b mp_lab_story "" Q "" "" → board true, stage "none".
+3. tools/lab.sh cmd a "quest start Q"
+4. 3 s warten. tools/mmapi.py b mp_lab_story "" Q "" ""
+- Erwartet: Nach dem Fix: b stage 0, board false. Heute (Fehler): b stage 0 und board true. Ein Annehmen am Brett würde die Quest neu starten.
+
+### T6 Abgabekiste beidseitig und Abschluss nur einmal (repair_the_bridge)
+- Schritte: 1. tools/lab.sh cmd a "quest start repair_the_bridge"; tools/lab.sh cmd a "quest progress repair_the_bridge"
+2. 3 s warten. tools/mmapi.py b mp_lab_box repair_the_bridge ore_stone 60
+3. 3 s warten. tools/mmapi.py a mp_lab_box repair_the_bridge "" 0
+4. tools/mmapi.py a mp_lab_box repair_the_bridge basic_wood 60
+5. 3 s warten. tools/mmapi.py b mp_lab_box repair_the_bridge "" 0
+6. tools/mmapi.py a mp_lab_story "" repair_the_bridge "" "" → renown R notieren.
+7. tools/lab.sh cmd a "quest progress repair_the_bridge", danach tools/lab.sh key a e.
+8. 3 s warten. tools/mmapi.py b mp_lab_story "" repair_the_bridge "" "" und tools/mmapi.py b mp_lab_box repair_the_bridge "" 0
+9. Optional: den Tag beenden wie im Labortest zum Tageswechsel, dann mp_lab_story auf a und b.
+- Erwartet: Schritt 3 auf a: ["ore_stonex60"]. Schritt 5 auf b: ore_stonex60 und basic_woodx60. Schritt 8 auf b: stage "none", done true, die Kiste meldet "quest not active". Schritt 9: renown auf a und b genau R+30, nicht R+60. Dieser Test sollte schon heute bestehen; er sichert den bestehenden Code ab.
+
+## Museum and seals (donations, set rewards, seal offerings, seal completion, essence/altar)
+
+### T1 Museum: joiner donation reaches host, set reward paid once
+- Schritte: Before you start: add the helpers below to mod/gml/MpLab.gml, run tools/deploy.sh, start the lab with tools/lab-up.sh, then run tools/lab.sh cmd a "mmapi agent on" and tools/lab.sh cmd b "mmapi agent on".
+1) tools/lab.sh cmd a "add_set_items insect spring" ; tools/lab.sh cmd b "add_set_items insect spring"
+2) tools/mmapi.py b mp_lab_museum_basket luna_moth ; repeat for butterfly, ladybug, caterpillar, roly_poly
+3) tools/mmapi.py b mp_lab_museum_donate
+4) Three times: tools/lab.sh key b e, then wait 1 s (closes the donation and reward popups; check with tools/lab.sh shot b)
+5) Wait 3 s. Run tools/mmapi.py a mp_lab_museum roly_poly ; tools/mmapi.py b mp_lab_count treasure_box_wood ; tools/mmapi.py a mp_lab_count treasure_box_wood
+6) tools/mmapi.py a mp_lab_museum_basket roly_poly , then tools/lab.sh key a Escape
+- Erwartet: Step 3 on b returns types [1,1,1,1,2] (4x ProgressMade, then CompletedSet). On a: roly_poly donated=true and a still carries its own 5 spring insects (carried=1). On b: treasure_box_wood = 1 (reward 1 of the insect wing). On a: treasure_box_wood = 0, because only the donor gets the reward. Step 6 on a returns "basket refuses" (a menu opened after the sync blocks the donated item).
+
+### T2 Museum: stale donation menu pays the set reward twice (fails today)
+- Schritte: Do T1 first (spring set complete on both).
+1) tools/lab.sh cmd a "add_set_items insect summer" ; tools/lab.sh cmd b "add_set_items insect summer"
+2) On b: tools/mmapi.py b mp_lab_museum_basket for cicada, cricket, dragonfly and firefly, then tools/mmapi.py b mp_lab_museum_donate. Close the popups with tools/lab.sh key b e (3x, 1 s apart). Wait 3 s.
+3) tools/mmapi.py b mp_lab_museum_basket sand_bug  (b's menu is now open with sand_bug in the basket)
+4) tools/mmapi.py a mp_lab_museum_basket sand_bug ; tools/mmapi.py a mp_lab_museum_donate ; tools/lab.sh key a e (3x, 1 s apart)
+5) Wait 3 s. tools/mmapi.py a mp_lab_count treasure_box_copper ; tools/mmapi.py b mp_lab_museum sand_bug
+6) tools/mmapi.py b mp_lab_museum_donate ; tools/lab.sh key b e (3x) ; tools/mmapi.py b mp_lab_count treasure_box_copper ; tools/mmapi.py b mp_lab_museum sand_bug
+- Erwartet: Step 4 on a returns [2]. On a: treasure_box_copper = 1 (insect reward 2). Step 5 on b: sand_bug donated=true. Today (bug), step 6 on b returns [2]: b also gets treasure_box_copper = 1, carried sand_bug = 0, and pending renown goes up by one more. With the stale-basket fix, step 6 returns [] because the basket was emptied, b carries sand_bug = 1 again and b's treasure_box_copper stays 0.
+
+### T3 Seals: sequential and concurrent offerings
+- Schritte: 1) tools/mmapi.py a mp_lab_seal water lantern_moth 0 ; tools/mmapi.py b mp_lab_seal water lantern_moth 0  (baseline, normally [])
+2) Sequential: tools/mmapi.py a mp_lab_seal water lantern_moth 1 ; wait 3 s ; tools/mmapi.py b mp_lab_seal water stone_loach 1 ; wait 3 s ; read both with ... mp_lab_seal water lantern_moth 0
+3) Concurrent: tools/mmapi.py a mp_lab_seal water lantern_moth 1 & tools/mmapi.py b mp_lab_seal water stone_loach 1 & wait ; wait 5 s ; read both again. If both come out equal, repeat step 3 up to 3 times.
+- Erwartet: Step 2: both show lantern_mothx1 and stone_loachx1. Step 3, correct result: both show lantern_mothx2 and stone_loachx2 (any slot order) and stay equal. Today (bug): at least one run leaves a and b different. Each misses the other's latest offering (for example a has stone_loachx2 and lantern_mothx1), and it stays that way.
+
+### T4 Seals: joiner breaks a seal, host world must know
+- Schritte: 1) tools/lab.sh cmd b "fulfill_requirement broke_water_seal"  (the game's own path: marks break_water_seal as seen and removes water_seal_door)
+2) Wait 5 s. tools/mmapi.py b mp_lab_scene break_water_seal ; tools/mmapi.py a mp_lab_scene break_water_seal
+3) Control, host to joiner: tools/lab.sh cmd a "fulfill_requirement broke_earth_seal" ; wait 5 s ; tools/mmapi.py b mp_lab_scene break_earth_seal
+- Erwartet: b: history=true, fact=1. Today on a (bug): history=false but fact=1. The fact arrives over p_fc, but broke_water_seal reads only the history, so the host's world stays 'seal intact'. With the p_sh fix, a: history=true. Step 3 today: b history=false until the next day's snapshot; with the fix, true within about 2 s.
+
+### T5 Day change: museum and seals equal, post-seal spell for both
+- Schritte: Do T1 to T4 first.
+1) a on the farm: tools/lab.sh cmd a "mist run post_water_seal" ; tools/lab.sh key a Escape ; tools/lab.sh key a e  (skip the cutscene)
+2) Wait 3 s. tools/mmapi.py a mp_lab_scene post_water_seal
+3) tools/lab.sh cmd a "clock jump 25 58" ; wait about 40 s until both pass out ; press tools/lab.sh key a e until the end-of-day screens are gone ; wait for '[MOMI-MP] adopted host world facts' in tools/lab.sh log b 50
+4) tools/mmapi.py b mp_lab_scene post_water_seal ; on both: mp_lab_seal water lantern_moth 0, mp_lab_museum roly_poly, mp_lab_museum sand_bug
+- Erwartet: Step 2 on a: history=true, rain=true, mana_max >= 8. Step 4: seals equal on a and b (the joiner took the host's version). roly_poly and sand_bug donated=true on both, and the renown value is the same on both. Today (bug), on b: post_water_seal history=true but rain=false and mana_max unchanged, so the joiner can never learn summon_rain. With the mp_adopt_scene fix: rain=true, mana_max >= 8.
+
+## Animals and pets (purchase, barns/coops, feeding, petting, hearts, products, breeding, daycare, renaming, outside/bell, pet, joiner day roll, snapshot apply)
+
+### T1 Buy once, shared purse
+- Schritte: Precondition: lab up, both on the farm, agent on (lab.sh cmd a "mmapi agent on", same for b), mod with the new mp_lab helpers deployed, host not standing near cell 100,52.
+1) lab.sh cmd a "player set_gold 5000"; wait 3 s; tools/mmapi.py a mp_lab_where; tools/mmapi.py b mp_lab_where (both gold 5000).
+2) tools/mmapi.py a mp_lab_stable_build small_coop 100 52 -> note BK (e.g. 100:52:NN). If it says "failed", use other cells such as 80 52.
+3) wait 3 s; tools/mmapi.py b mp_lab_animals -> a stable with bk BK and animals [].
+4) tools/mmapi.py b mp_lab_animal_buy BK chicken female 500 -> note IDX_F.
+5) wait 3 s; tools/mmapi.py a mp_lab_animals; tools/mmapi.py b mp_lab_animals; tools/mmapi.py a mp_lab_where; tools/mmapi.py b mp_lab_where.
+- Erwartet: a and b: stable BK has exactly one animal with idx IDX_F (chicken, female). Gold is 4500 on both. Run step 5 a second time: still one animal on both.
+
+### T2 Pet and feed at the same moment
+- Schritte: After T1. 1) tools/mmapi.py a mp_lab_animal_do IDX_F pet & tools/mmapi.py b mp_lab_animal_do IDX_F feed; wait
+2) wait 3 s; tools/mmapi.py a mp_lab_animals; tools/mmapi.py b mp_lab_animals. Repeat on a fresh day (lab.sh cmd a "new_day", wait 30 s) 2-3 times.
+- Erwartet: With the merge fix, a and b both show pat=true, eat=true and the same hp for IDX_F. Today it often fails: one side shows pat=false or eat=false, or a lower hp (finding MpMutations.gml:359).
+
+### T3 Both feed in the same coop
+- Schritte: After T1. 1) tools/mmapi.py a mp_lab_enter BK; tools/mmapi.py b mp_lab_enter BK; wait 5 s.
+2) tools/mmapi.py b mp_lab_manger_put; wait 3 s; tools/mmapi.py a mp_lab_animals (look at stable BK: manger, room_manger).
+3) tools/mmapi.py a mp_lab_manger_put; wait 3 s; tools/mmapi.py a mp_lab_animals; tools/mmapi.py b mp_lab_animals.
+- Erwartet: After step 2 on a: manger 1 and room_manger 1. After step 3 on a and b: manger 2 and room_manger 2. Today on a: after step 2 room_manger is 0 while manger is 1, and after step 3 the host's item is only in room_manger (manger stays 1), so it is lost (finding MpProgress.gml:633).
+
+### T4 Birth gives exactly one baby
+- Schritte: After T1. 1) tools/mmapi.py b mp_lab_animal_buy BK chicken male 0 -> IDX_M; tools/mmapi.py a mp_lab_farm; tools/mmapi.py b mp_lab_farm; wait 5 s.
+2) tools/mmapi.py a mp_lab_fetus BK -> 1.
+3) tools/mmapi.py b mp_lab_resync; wait 15 s; tools/mmapi.py b mp_lab_animals -> stable BK fetuses 1.
+4) lab.sh cmd a "new_day"; wait 30 s (the joiner rolls her day and takes the host world).
+5) tools/mmapi.py a mp_lab_animals; tools/mmapi.py b mp_lab_animals; wait 30 s; repeat both.
+- Erwartet: a and b: stable BK has 3 animals with the same idx set (IDX_F, IDX_M, one baby=true) and fetuses 0, also on the repeat. Today the host shows 4 animals (a second baby whose idx the joiner had before her snapshot) (finding MpProgress.gml:778).
+
+### T5 Joiner collects an egg, no duplicate
+- Schritte: After T1 (IDX_F adult female). 1) Both on the farm (mp_lab_farm on a and b). tools/mmapi.py a mp_lab_animal_do IDX_F pet; tools/mmapi.py a mp_lab_animal_do IDX_F feed.
+2) lab.sh cmd a "new_day"; wait 30 s; tools/mmapi.py a mp_lab_animals -> BK lost >= 1.
+3) Host stays on the farm. tools/mmapi.py b mp_lab_enter BK; wait 5 s; tools/mmapi.py b mp_lab_items.
+4) tools/mmapi.py b mp_lab_count egg; tools/mmapi.py b mp_lab_take_item; wait 3 s; tools/mmapi.py b mp_lab_count egg.
+5) tools/mmapi.py a mp_lab_enter BK; wait 5 s; tools/mmapi.py a mp_lab_items.
+- Erwartet: Step 3 on b: at least one egg entry. Step 4: b's egg count goes up by the item's count. Step 5 on a: no egg left (no duplicate). Today step 3 on b returns [] (finding MpMutations.gml:410).
+
+### T6 Daycare and sale with a breeding treat
+- Schritte: After T4 (BK holds IDX_F, IDX_M, baby). Both on the farm. 1) tools/mmapi.py b mp_lab_animal_do IDX_F treat; wait 3 s; tools/mmapi.py a mp_lab_animals -> IDX_F ab=true; note lost for BK on a and b.
+2) tools/mmapi.py b mp_lab_animal_do IDX_F daycare; wait 3 s; tools/mmapi.py a mp_lab_animals; tools/mmapi.py b mp_lab_animals.
+3) tools/mmapi.py a mp_lab_where; tools/mmapi.py b mp_lab_animal_do IDX_M sell; wait 3 s; tools/mmapi.py a mp_lab_animals; tools/mmapi.py a mp_lab_where; tools/mmapi.py b mp_lab_where.
+- Erwartet: Step 2: IDX_F is in daycare and no longer in BK on both. lost for BK rises by 1 on b only. Today it also rises by 1 on a (duplicate treat, finding MpProgress.gml:608). Step 3: IDX_M is gone on both, and gold rises by the same amount on both and is equal.
+
+## Villagers, romance, festivals (hearts, daily talk/gift, birthdays, dating, proposal, wedding, spouse, children, NPC schedules, festivals)
+
+### T1 shared gift limit and hearts
+- Schritte: Both instances in game and connected (tools/lab-up.sh). lab.sh cmd a "mmapi agent on"; lab.sh cmd b "mmapi agent on". tools/mmapi.py a mp_lab_npc adeline and tools/mmapi.py b mp_lab_npc adeline (note hp). tools/mmapi.py b mp_lab_gift adeline coffee. Wait 3 s. tools/mmapi.py a mp_lab_npc adeline. tools/mmapi.py a mp_lab_gift adeline coffee.
+- Erwartet: Before the gift: same hp on a and b, gift:true on both. b's gift returns a higher hp (coffee is a loved gift). After 3 s, a shows the same hp and gift:false. a's own gift attempt returns "no gift today".
+
+### T2 daily talk hearts once for both
+- Schritte: tools/mmapi.py a mp_lab_npc ryis (note hp, spoken). tools/mmapi.py a mp_lab_talk ryis. Wait 3 s. tools/mmapi.py b mp_lab_npc ryis. tools/mmapi.py b mp_lab_talk ryis. tools/mmapi.py a mp_lab_npc ryis.
+- Erwartet: If a starts with talk:true, the talk adds 7 hp (misc.toml daily_hearts_for_speaking) and spoken becomes 1. b then shows the same hp, spoken:1, talk:false. b's own talk returns the unchanged hp. a ends with the same values as b.
+
+### T3 stale NPC record across the day change (finding 2)
+- Schritte: tools/mmapi.py b mp_lab_gift adeline coffee; wait 3 s. lab.sh cmd b "dungeon enter" (keeps b on the old day); wait 5 s. lab.sh cmd a "new_day"; wait 5 s. tools/mmapi.py a mp_lab_npc adeline and tools/mmapi.py b mp_lab_npc adeline (compare cal). tools/mmapi.py b mp_lab_gift adeline coffee; wait 3 s. tools/mmapi.py a mp_lab_gift adeline coffee. Then bring b out of the mine the way the earlier mine test did.
+- Erwartet: Today (bug): b still shows the old cal but gift:true, so the second gift on the old day is accepted, and a's new-day gift then returns "no gift today". After the fix: b's second gift returns "no gift today" and a's gift is accepted (returns hp).
+
+### T4 joiner proposal never leads to a wedding (finding 1)
+- Schritte: lab.sh cmd b "t2 write ryis_status dating"; wait 4 s. tools/mmapi.py b mp_lab_propose ryis. lab.sh key b Escape (closes the wedding calendar). Wait 4 s. tools/mmapi.py a mp_lab_npc ryis; tools/mmapi.py b mp_lab_npc ryis.
+- Erwartet: Both show status "fiance" and fiance:25 (Ryis). Today (bug): b has a wedding number, a has wedding:null, so the wedding never plays and the ring check (fiance must be undefined) stays closed for both. After the fix: a also shows a wedding date, 5-14 days after the current cal.
+
+### T5 day-ending scene on the joiner (finding 4, Shooting Star class)
+- Schritte: tools/mmapi.py a mp_lab_npc adeline and tools/mmapi.py b mp_lab_npc adeline (note cal). lab.sh cmd b "mist run sleep" (sleep scene, ends_day = true like the summit scenes). Wait until b's end-of-day menu has passed (lab.sh shot b). Compare cal on a and b again. lab.sh cmd a "new_day"; wait 20 s. Compare cal again. lab.sh log b 40.
+- Erwartet: After the scene, b's cal is one day ahead of a's and b's clock runs on its own; a is unchanged. After a's new_day the cal values match again, b does not roll a second day, and the log has no "[MOMI-MP] local new_day failed". No crash on either instance.
+
+### T6 host marriage, child facts after the joiner's day roll (finding 3)
+- Schritte: lab.sh cmd a "npc set_spouse adeline" (advances the day); wait 20 s. lab.sh cmd a "player give_child ellie"; lab.sh key a e (confirms the name); wait 5 s. tools/mmapi.py a mp_lab_fact child_0_status; tools/mmapi.py b mp_lab_fact child_0_status; tools/mmapi.py b mp_lab_npc adeline. Then three times: lab.sh cmd a "new_day"; wait 20 s; tools/mmapi.py a mp_lab_fact child_0_status.
+- Erwartet: After the marriage, b shows status "spouse" and spouse:0, and child_0_status is the same non-null stage on a and b. After each new_day, a must still show the stage. Today (bug, timing race): at least one round shows null on a, because b's own report_children_facts reached the host before the snapshot.
+
+## Farm and economy: shipping bin and purse, shops, blueprints and buildings, farm expansion, house upgrades and decor, chests, factories and sprinklers, trees, rocks, forageables, debris, weather
+
+### T1 stale chest registry after world re-sync
+- Schritte: Prerequisite for all tests: tools/lab-up.sh (a=host, b=joiner, connected), new mp_lab_* helpers deployed. 1) lab.sh cmd a "goto farm"; lab.sh cmd b "goto farm". 2) lab.sh cmd a "grid write basic_wood_chest_light south". 3) mmapi.py a mp_lab_find_chest 1 -> {cx,cy}. 4) mmapi.py a mp_lab_chest_set <cx> <cy> 0 basic_wood 10; wait 3 s; mmapi.py b mp_lab_chest_get <cx> <cy>. 5) mmapi.py b mp_lab_storage basic_wood -> note nodes=N, qty=Q. 6) mmapi.py b mp_lab_resync; wait until lab.sh log b 80 shows '[MOMI-MP] world applied'. 7) mmapi.py b mp_lab_storage basic_wood.
+- Erwartet: a: chest shows 0:basic_woodx10 throughout. b, step 4: ["0:basic_woodx10"]. b, step 7 today (bug): nodes > N and qty >= Q+10, because the old chest copies are still registered. b, step 7 after the fix: nodes == N and qty == Q.
+
+### T2 removed chest drops its contents only once
+- Schritte: Both on the farm, chest from T1 still holding 10 basic_wood (step 4 of T1 again if needed). 1) mmapi.py a mp_lab_ground basic_wood -> A0; mmapi.py b mp_lab_ground basic_wood -> B0. 2) mmapi.py a mp_lab_erase <cx> <cy> -> true. 3) Wait 5 s. 4) mmapi.py a mp_lab_ground basic_wood; mmapi.py b mp_lab_ground basic_wood.
+- Erwartet: Today (bug): a = A0+20 and b = B0+20 (b re-drops the 10 and announces them back). After the fix: a = A0+10, b = B0+10.
+
+### T3 shipping bin is sold once at 2:00
+- Schritte: 1) Both on the farm (the host must be on the farm so the bin edit is sent). 2) mmapi.py a mp_lab_bin basic_wood 10 -> note value V and gold G. 3) Wait 3 s; mmapi.py b mp_lab_bin "" 0 -> items >= 10 (her copy). 4) lab.sh cmd a "clock jump 25 55". 5) Wait ~15 s until both faint (lab.sh shot a / lab.sh shot b show the end-of-day screen). 6) Press lab.sh key a e and lab.sh key b e repeatedly until both are in the next morning. 7) Wait 10 s; mmapi.py a mp_lab_bin "" 0; mmapi.py b mp_lab_bin "" 0.
+- Erwartet: After the fix: gold on a and b = G+V, and the bins are empty. Today (bug): gold = G+2V on both, because b's own end-of-day sale arrives at the host as a purse delta.
+
+### T4 joiner blueprint has its turn-in box on the host
+- Schritte: 1) Both on the farm near open ground. 2) mmapi.py b mp_lab_blueprint 30 -> {loc,cx,cy,box_cx,box_cy}. 3) Wait 3 s. 4) mmapi.py a mp_lab_info <loc> <box_cx> <box_cy>; mmapi.py b mp_lab_info <loc> <box_cx> <box_cy>. 5) Only after the fix: mmapi.py b mp_lab_chest_set <box_cx> <box_cy> 0 ore_stone 5; wait 3 s; mmapi.py a mp_lab_chest_get <box_cx> <box_cy>. Do NOT open the crafting table on a before the fix: it crashes.
+- Erwartet: b: object "turn_in_box". Today (bug): a: object "none". After the fix: a: "turn_in_box", and step 5 shows ["0:ore_stonex5"] on a.
+
+### T5 farm expansion by the joiner survives the next adoption
+- Schritte: 1) mmapi.py a mp_lab_flags; mmapi.py b mp_lab_flags (both farm_expanded must be false, otherwise skip). 2) lab.sh cmd b "farm expand". 3) Wait 3 s; mmapi.py a mp_lab_flags. 4) mmapi.py b mp_lab_resync; wait for '[MOMI-MP] world applied' in lab.sh log b 80. 5) mmapi.py b mp_lab_flags.
+- Erwartet: Today (bug): a farm_expanded false at step 3; b false again at step 5 (purchase lost). After the fix: a true within seconds, and b stays true.
+
+### T6 essence placed by the joiner reaches the host
+- Schritte: 1) Both on the farm. 2) lab.sh cmd b "grid write water_sprite_statue_v1 south". 3) mmapi.py b mp_lab_where -> tx,ty. 4) Wait 3 s; mmapi.py a mp_lab_essence <tx> <ty> -1 (statue present, es 0). 5) mmapi.py b mp_lab_essence <tx> <ty> 3. 6) Wait 3 s; mmapi.py a mp_lab_essence <tx> <ty> -1.
+- Erwartet: b: es 3. Today (bug): a still es 0 at step 6. After the fix: a es 3.
+
+## Session robustness (save/load cycles, join timing, reconnect, title/role flow, version mismatch, snapshot size)
+
+### T1 Stale storage nodes after world apply
+- Schritte: Both in-world and connected (tools/lab-up.sh). 1) tools/mmapi.py b mp_lab_session and note storage_nodes and factories (N1). 2) tools/mmapi.py b mp_lab_resync; sleep 10; tools/mmapi.py b mp_lab_session (N2). 3) sleep 6 (relay 5 s gate); tools/mmapi.py b mp_lab_resync; sleep 10; tools/mmapi.py b mp_lab_session (N3). 4) tools/mmapi.py a mp_lab_session as a reference.
+- Erwartet: Host a: storage_nodes stays constant. Joiner b, current code: N2-N1 == N3-N2 > 0 (grows by the host world's chest and bin count on every apply, which confirms the HIGH finding). After the fix: N1 == N2 == N3, equal to a's storage_nodes, give or take turn-in boxes.
+
+### T2 Host change during a deferred apply
+- Schritte: Both on the farm (tools/mmapi.py a mp_lab_where and b mp_lab_where show the same loc), a next to a chest. 1) tools/mmapi.py a mp_lab_find_chest 20 -> cx cy. 2) tools/lab.sh key b Escape (journal open, b busy). 3) tools/mmapi.py b mp_lab_resync; sleep 10; tools/mmapi.py b mp_lab_session should show apply_pending true and busy true. 4) tools/mmapi.py a mp_lab_chest_set <cx> <cy> 4 turnip 5; sleep 3. 5) tools/lab.sh key b Escape (journal closed); sleep 4. 6) tools/mmapi.py a mp_lab_chest_get <cx> <cy> and tools/mmapi.py b mp_lab_chest_get <cx> <cy>.
+- Erwartet: a shows 4:turnipx5. b, current code: slot 4 missing (the event went into the old world, the snapshot wiped it, so the HIGH finding is confirmed). After the ev_seq fix: b also shows 4:turnipx5 exactly once.
+
+### T3 Title and reload keeps the role and moves the shared purse
+- Schritte: Connected. 1) tools/lab.sh cmd a "player set_gold 7777"; sleep 20; tools/mmapi.py b mp_lab_where should show gold 7777. 2) tools/mmapi.py b mp_lab_to_title; sleep 8; tools/mmapi.py b mp_lab_session (role on the title); tools/lab.sh continue b; sleep 20. 3) tools/mmapi.py b mp_lab_session (role, gold). 4) sleep 20; tools/mmapi.py a mp_lab_where (gold).
+- Erwartet: Since 5.1 (role per save): b role 'off' on the title, 'join' again after continue (restored from her save, no backup save, no save toast), a gold stays 7777, and b shows 7777 again once the host's world has arrived (her reloaded gold is never sent as a delta).
+
+### T4 Joiner day lost when the host quits after waking
+- Schritte: Connected, both in-world and idle. 1) tools/mmapi.py b mp_lab_session and note cal (C0). 2) tools/mmapi.py b mp_lab_resync; sleep 1.5; tools/lab.sh cmd a "new_day" (the relay's 5 s gate now drops b's day-roll resync); sleep 2; tools/lab.sh stop a. 3) sleep 3; tools/mmapi.py b mp_lab_session. 4) tools/lab.sh stop b; tools/lab.sh start b; sleep 20; tools/lab.sh key b e; sleep 4; tools/lab.sh continue b; sleep 15; tools/mmapi.py b mp_lab_session.
+- Erwartet: Step 3: b cal == C0 + one day, save_pending true, apply_pending false (cal must rise by exactly one day; a second jump would also reveal the backward-calendar issue). Step 4, current code: cal == C0 (her rolled day was never saved, so the HIGH finding is confirmed). After the autosave-at-roll fix: cal == C0 + one day.
+
+### T5 Relay drop and reconnect (no loss, no duplicates, evsess kept)
+- Schritte: Connected on the farm next to the chest from T2. 1) tools/mmapi.py a mp_lab_session and tools/mmapi.py b mp_lab_session (note evsess and hwm). 2) kill "$(cat ~/.cache/mistria-lab/b/relay.pid)" (the only step outside lab.sh: lab.sh stop would also end the game); sleep 3. 3) tools/mmapi.py a mp_lab_chest_set <cx> <cy> 6 turnip 3; tools/mmapi.py b mp_lab_chest_set <cx> <cy> 7 turnip 4. 4) sleep 3; tools/lab.sh relay b join; sleep 20 (the host keeps the old peer until the timeout, so expect one 'session is full' line in relay.out). 5) tools/mmapi.py a mp_lab_chest_get <cx> <cy>; tools/mmapi.py b mp_lab_chest_get <cx> <cy>; tools/mmapi.py a mp_lab_session; tools/mmapi.py b mp_lab_session. Repeat 3 times with fresh slots.
+- Erwartet: Both show 6:turnipx3 and 7:turnipx4 exactly once. evsess on both is unchanged from step 1, and a.hwm for b's pid is >= its old value. If b lacks slot 7 while a has it, the reconnect race (MEDIUM) is confirmed. Record evq and evq_bytes from both sessions for the bandwidth finding.
+
+### T6 Double gold when both pass out at 2:00
+- Schritte: Connected on the farm. 1) tools/mmapi.py a mp_lab_bin_add turnip 10 (returns bins and gold G; 10 x 40 = 400 bin value); sleep 3; tools/mmapi.py b mp_lab_where should show gold G. 2) tools/lab.sh cmd a "clock jump 1 55" (b follows the host clock). 3) sleep 15; both pass out. Step both end-of-day screens with tools/lab.sh key a e and tools/lab.sh key b e until both are back in-world (tools/lab.sh shot a and shot b), as in the 2:00 test of 05.12. 4) sleep 30 (snapshot plus the host's 15 s balance broadcast); tools/mmapi.py a mp_lab_where; tools/mmapi.py b mp_lab_where.
+- Erwartet: Correct result: both gold == G + 400. Current code: G + 800 or more on both (the joiner's own bin sale sent as a delta; any extra beyond 800 comes from stale bins, see T1), which confirms the HIGH finding. After the fix: G + 400 on both.
+
+## Romanze (Zweig feat/romance, Version 5.1.0)
+
+### Geschenk an die Partnerin
+- Schritte: Zweig deployen, `tools/lab-up.sh`, beide `mmapi.py <a|b> mp_lab_farm`. `lab.sh cmd a "add_item coffee 1"`,
+  `mmapi.py b mp_lab_count coffee` merken (N), `mmapi.py a mp_lab_partner_give <slot mit Kaffee>`.
+- Erwartet: Rückgabe "coffee" (falscher Slot: "empty slot" oder "cannot give <item>"); bei a Kaffee 0 und ein Herz über
+  ihrer Figur; nach 3 s bei b Kaffee N+1 und zwei Hinweise („{name} gave you a gift!“ und die Aufheben-Meldung).
+
+### Kuss
+- Schritte: mindestens 6 Kacheln Abstand (`mp_lab_where`), `mmapi.py a mp_lab_partner_kiss`; nach 3 s noch einmal.
+- Erwartet: a läuft hin und küsst, Herzen bei a; b-Log „[MOMI-MP] partner kiss: heart“, beim zweiten Mal „partner kiss:
+  kiss“, b küsst an Ort und Stelle, Herzen auf beiden Bildschirmen; keine „runtime error“ in beiden Logs.
+
+## Intro und Szenen gemeinsam (Zweig feat/intro)
+
+Vorbereitung: Zweig deployen (`tools/deploy.sh`, nur Labor). Nach jedem Schritt `tools/lab.sh log a 300 | grep -E "MOMI-MP|failed|error"`
+(dasselbe für b); jede neue `failed`-Zeile zuerst beheben. Zustand der Szenen: `mmapi.py <a|b> mp_lab_intro`
+(sc, n, line, p, tb, wait, go, hold, gate), Geist: `mmapi.py <a|b> mp_lab_ghost`. Neues Spiel: `lab.sh newgame <inst>`
+(Klickpunkt 960,402 aus der Klickkarte, vorher mit `lab.sh shot` prüfen), Figur mit „Start Game“ (1748,1022).
+
+### L1 Hof-Einführung bei ihr
+- Schritte: a = Host mit Laborstand (`tools/lab-up.sh`), b frisch: `lab.sh newgame b`, Prolog und `day_zero` mit Escape + `e`
+  überspringen, Figur bestätigen. Dann `mmapi.py b mp_lab_role join`, `lab.sh relay b join`, auf „world applied“ im Log von b
+  warten. `mmapi.py b mp_lab_scene farm_introduction`, dann `mmapi.py b mp_lab_farm`, 10 s warten, Bildschirmfoto b.
+- Erwartet: Vor dem Hof `history: false`, danach `true`. `mp_lab_count hoe_worn` = 1, `mp_lab_story "" "" "" sleep` → `req: true`.
+  Auf dem Foto Celine und Hayden.
+
+### L2 Traum bei beiden
+- Schritte: Auf a ist `the_unusual_tree_pt_1` gesehen, `pt_2` nicht. a schläft zuerst, b 30 s später.
+- Erwartet: `mp_lab_scene the_unusual_tree_pt_2` auf beiden `history: true`; Log oder Foto von b zeigt, dass der Traum bei ihr
+  lief. Schlafen beide gleichzeitig, blättert `e` auf a auch b weiter (`mp_lab_intro` n gleich).
+
+### L3 Keine Weltübernahme in der Figurenerstellung
+- Schritte: b neues Spiel mit Rolle Join, Host verbunden, 60 s im Erstellungsmenü bleiben.
+- Erwartet: Log von b ohne „world applied“ und ohne Fehler. Danach `mp_lab_count vegetable_soup` = 1.
+
+### L4 Auftragsbrett nach dem Snapshot
+- Schritte: Auf a ist `greet_the_townsfolk` erledigt oder aktiv. `mmapi.py b mp_lab_resync`, auf „world applied“ warten.
+- Erwartet: `mmapi.py b mp_lab_story "" greet_the_townsfolk "" ""` → `board: false`.
+
+### L5 Last während ihres Intros
+- Schritte: b im Prolog, a in der Welt, 2 min laufen lassen.
+- Erwartet: Snapshot-Zeitstempel im Log von a, Bildrate von a auf Fotos unauffällig.
+
+### L6 Geist in Szenen
+- Schritte: a steht auf dem Hof, b löst `farm_introduction` aus (nur b in der Szene). Danach G2 (beide in derselben Szene).
+- Erwartet: Nur b in der Szene: der Geist bleibt sichtbar und steht auf der echten Position (`mp_lab_ghost`: `visible: true`,
+  `pair: undefined`). Beide in derselben Szene: `pair` = 16 auf a (Geist rechts), -16 auf b (Geist links), `x` = eigene x ± 16,
+  Blickrichtung wie die eigene Figur; auf den Fotos stehen beide Figuren nebeneinander, nicht übereinander.
+
+### L7 Haustier
+- Schritte: Nur, wenn der Laborstand Frühling 7 erreicht. Beide schlafen.
+- Erwartet: `mp_lab_scene pet_dream` auf beiden `true`; bei beiden öffnet sich die eigene Haustierwahl, eine Wahl auf a ändert b nicht.
+
+### L8 Rolle vom Titel
+- Schritte: Auf dem Titel `lab.sh role a host`, `lab.sh role b join` (ob der MMAPI-Agent dort erreichbar ist, ist offen), Relays
+  starten, dann `lab.sh newgame a` und `lab.sh newgame b` kurz nacheinander.
+- Erwartet: Im Spiel liefert `mp_lab_role` die gesetzte Rolle, `mp_lab_intro` → `gate: true`. Relays verbunden.
+
+### L9 Weiterblättern im Gleichschritt
+- Schritte: Beide im Prolog auf derselben Zeile (`mp_lab_intro`: gleiches `sc` und `n`). Fünfmal `lab.sh key a e` mit 2 s Abstand, b unberührt.
+- Erwartet: Auf b gleiches `n` und `line` wie auf a. Ist b zurück, verwirft b die Ereignisse; sobald b aufholt und a wartet,
+  läuft es wieder gemeinsam.
+
+### L10 Auswahl
+- Schritte: In `day_zero` an der Auswahl (`day_zero.mist:758`) auf b die zweite Antwort wählen.
+- Erwartet: `mp_lab_intro` auf a: `p: 1`, gleiche `line` wie b.
+
+### L11 Überspringen
+- Schritte: Im Prolog Escape und `e` nur auf a.
+- Erwartet: b springt mit, beide landen in der eigenen Figurenerstellung. `vegetable_soup` = 1 bei beiden nach `day_zero`.
+
+### L12 Ende-zu-Ende
+- Schritte: Beide neues Spiel, gemeinsam bis zum ersten Schlafen.
+- Erwartet: Hacke, Gießkanne und Samen je einmal pro Person, eigener Name und Geburtstag (`mp_lab_fact ari_name` je eigener Wert).
+  Tag 2 beginnt bei beiden, keine `failed`-Zeilen.
+
+### G1 Szene wartet auf die Partnerin
+- Schritte: Verbunden, a und b an verschiedenen Orten (`mp_lab_where`). Auf a: `mmapi.py a mp_lab_scene repair_the_bridge_pt_2`
+  (history false), dann `mmapi.py a mp_lab_trigger repair_the_bridge_pt_2`, 3 s warten, Bildschirmfoto a.
+- Erwartet: Keine Szene (`mp_lab_intro` a: `sc: ""`, `wait: "repair_the_bridge_pt_2"`), Hinweis „Waiting for <Name von b> to arrive...“,
+  `mp_lab_scene repair_the_bridge_pt_2` weiter `history: false` auf beiden. Log a: „scene repair_the_bridge_pt_2 waits for the partner“.
+
+### G2 Start auf beiden, wenn sie kommt
+- Schritte: Nach G1 b an denselben Ort wie a bringen (gleiches `loc` in `mp_lab_where`). `mmapi.py a mp_lab_trigger repair_the_bridge_pt_2`.
+  Dann fünfmal `lab.sh key b e` mit 2 s Abstand.
+- Erwartet: Beide in der Szene (`mp_lab_intro` `sc` gleich), Log a „starts on both“, Log b „started with the partner“. `n` folgt
+  in beide Richtungen. Nach der Szene `history: true` auf beiden, die Szene startet beim nächsten Betreten nicht noch einmal.
+
+### G3 Ohne Verbindung spielt die Szene allein
+- Schritte: Relay von b beenden (`kill "$(cat ~/.cache/mistria-lab/b/relay.pid)"`), 5 s warten, auf a `mp_lab_trigger` mit einer
+  noch nicht gesehenen Szene (z. B. `beach_secret`).
+- Erwartet: Die Szene läuft sofort auf a, kein Hinweis, `wait: ""`.
+
+### G4 Erste Stadtszene gemeinsam
+- Schritte: Frische Spiele nach L12, Tag 1. a geht allein in die Stadt (Trigger `adeline_quest_board`, town 54,97–206,244).
+  Danach wieder hinaus und mit b zusammen hinein.
+- Erwartet: Allein: Hinweis, keine Szene, `greet_the_townsfolk` nicht aktiv. Zusammen: Szene auf beiden, danach Quest
+  `greet_the_townsfolk` aktiv auf beiden, `board: false`.
+
+### H1 Geteilte Folgen einer gemeinsamen Szene nur einmal
+- Schritte: `museum_donation_wanted` auf beiden aktiv (T1). Beide gehen in den Museumseingang; die Szene startet per Quest-Bereich
+  auf beiden. Gold G vorher notieren (`mp_lab_where`). Während der Szene `mmapi.py b mp_lab_intro` → `hold: true`.
+- Erwartet: Nach der Szene Quest-Etappe auf a und b gleich (`mp_lab_story "" museum_donation_wanted "" ""`), genau eine Etappe weiter,
+  nicht zwei. Gold auf beiden spätestens 20 s nach der Szene gleich, keine doppelte Belohnung. Log b „scene hold released“.
+
+## Kollision zwischen den Spielern (Zweig feat/collide)
+
+### Nicht durcheinander laufen
+- Schritte: beide auf die Farm (`mp_lab_farm`), Abstand 3 Kacheln in einer Reihe; Host läuft per xdotool 1,5 s auf die
+  Joinerin zu (keydown d/a), danach `mp_lab_where` auf beiden.
+- Erwartet: Host bleibt vor ihr stehen (Abstand ≥ 1 Kachel), läuft nicht hindurch; seitlich vorbei geht (gleitet).
+### Szenen bleiben frei
+- Schritte: eine gemeinsame Szene starten, in der beide Figuren geskriptet laufen.
+- Erwartet: keine Blockade, Szene endet normal.
+
+## Eingebaut (native Welle 1: Rolle je Spielstand, Rollen-Popup, Fokus, Relay-Abweisungen, Co-op-Tab, ein Relay je Ordner)
+
+Vorbereitung: `tools/deploy.sh` (nur Labor), beide Spiele per Continue, `fulfill_requirement sleep` auf beiden. Rollen NICHT von Hand
+setzen, wo der Test sie prüft; Relays als `MomiMpRelay auto --port 7778 --dir <inst>/data/FieldsOfMistria/momi_mp` (folgt `mp_control.json`).
+`lab.sh stop` beendet auch das Relay der Instanz. Rolle lesen: `mode` in `momi_mp/mp_control.json`, `role` in `mp_status.json`.
+
+### N1 Rolle je Spielstand
+- Schritte: 1) Host-Spielstand a (`mod_data/deulo_multiplayer/saves/<id>.json` mit role host), Joiner-Spielstand b (role join). 2) Beide zum
+  Titel (`mmapi.py <i> mp_lab_to_title`), 8 s, `mode` lesen, `lab.sh continue <i>`, 20 s, `mode` lesen. 3) Beide Spiele neu starten
+  (`lab.sh stop/start`, `e`, Continue) ohne Rolle zu setzen. 4) Solo-Spielstand: Host-Sitzung auf a, `mp_lab_to_title`, die Datei `<id>.json`
+  im Titel wegnehmen (ersetzt einen dritten Spielstand), Continue; danach Datei zurück, Titel, Continue.
+- Erwartet: Titel: `mode` off (auch nach einer Host-Sitzung im selben Spiellauf). Continue: host auf a, join auf b, ohne Backup-Spielstand
+  und ohne Speicher-Hinweis. Neustart: Rollen kommen aus dem Spielstand zurück. Spielstand ohne Datei: bleibt off, es entsteht keine Datei.
+  Gefunden und behoben (05.12.2026): der Rücksetz-Code lag im Frame, der auf dem Titel nicht läuft; jetzt im Ereignis `ui.menu_opened` (Menu.Title).
+- Grenze: kein echtes „Neues Spiel“ angelegt; der dritte Spielstand ist durch die fehlende Datei nachgestellt.
+
+### N2 Zeile „Farm“ öffnet die Auswahl
+- Schritte: Journal (Escape) → Zahnrad → Co-op. Zeile „Farm“ anklicken. Je Wahl „Solo“, „Open my farm“, „Join a farm“ prüfen, Screenshot.
+- Erwartet: Popup „Choose how to play“ mit drei Zeilen; jede Wahl setzt die Rolle (`mp_control.json` mode), das Popup schließt sauber, die Zeilen
+  für Adresse und Code erscheinen nur bei „Join“, der Code bei Host und Join.
+
+### N3 Pause beim Fensterwechsel
+- Schritte: `settings.json` merken (md5). Ein Fremdfenster, das den Fokus nimmt: `GDK_BACKEND=x11 zenity --info` auf dem Lab-DISPLAY (`lab.sh win` zeigt es).
+  1) Solo, Fremdfenster im Vordergrund: `mmapi.py a mp_lab_where` (`pause` 2 = WINDOW), `clk` in `momi_mp/out.json` zweimal im Abstand 3 s.
+  2) Partner verbunden, Fremdfenster im Vordergrund: dasselbe. 3) md5 der `settings.json` danach.
+- Erwartet: Solo: `pause` 2, `clk` steht. Verbunden: `pause` 0, `clk` läuft weiter. `settings.json` unverändert; der Mod ruft nirgends `SETTINGS.set`.
+  Gefunden und behoben (05.12.2026): die alte Fassung schaltete die Einstellung für die Sitzung aus; das Spiel speichert bei jeder Einstellungsänderung die
+  ganze Datei, so landete `"pause_on_unfocus": false` dauerhaft auf der Platte. Jetzt wird nur die Fenster-Pause aufgehoben.
+
+### N4 Abweisungsgründe des Relays
+- Schritte: a Host, b Join, verbunden. 1) `mmapi.py b mp_lab_conn 127.0.0.1 wrongcode99`; 12 s; `mp_status.json` von b; Co-op-Tab von b, Screenshot.
+  2) `mmapi.py b mp_lab_conn 192.0.2.1 <richtiger Code>` (unerreichbar); 14 s; `mp_status.json`, Screenshot. 3) Dritter Client: erst b trennen oder
+  ein zweites Relay `MomiMpRelay join 127.0.0.1 --port 7778 --dir <leeres Verzeichnis> --code <Code>` verbinden, dann b starten; `mp_status.json`, Screenshot.
+  Danach `mp_lab_conn 127.0.0.1 <richtiger Code>`.
+- Erwartet: `detail` wrong_code / unreachable / session_full, jeweils `state` error. Im Co-op-Tab steht der Text unter „Status“ komplett lesbar:
+  „Invite code doesn't match. Ask the host for the code in their Co-op menu.“, „Can't reach the farm. Check the address and that the host's game is open.“,
+  „This farm already has a guest. Only two can play together.“ Der Host bleibt in allen Fällen `listening`, `peers` unverändert.
+  Gefunden und behoben (06.12.2026): die dritte Zeile des Status-Hinweises wurde von der Trennlinie der Zeile durchgestrichen (Zeilenhöhe 46 → 52).
+
+### N5 Co-op-Tab mit „Advanced“
+- Schritte: Co-op-Tab, „Advanced“ ankreuzen (Maus und Pfeiltasten/Enter), Screenshot; Port und Sync-Intervall ändern; Haken wieder entfernen.
+- Erwartet: Nach dem Haken springt die Seite zur Zeile „Advanced“ und zeigt „Port“ und „Sync interval“ darunter (nicht oben mit unsichtbaren neuen Zeilen);
+  Werte werden übernommen (`mp_control.json`), ohne Haken sind die Zeilen weg. Gefunden und behoben (05.12.2026, Meldung „da passiert nix“): die Seite
+  baute sich oben neu auf, die neuen Zeilen lagen unter dem sichtbaren Teil.
+
+### N6 Ein Relay je Ordner
+- Schritte: Relay läuft in `<dir>`. 1) Zweiter Start mit demselben `--dir`: `echo $?` und Zeit. 2) Erstes Relay beenden (`kill <pid>`), neu starten, wieder ein zweiter Start.
+  3) `ss -uanp | grep MomiMpRelay`, `ps -o tty` der Relays.
+- Erwartet: „[MOMI-MP] A relay is already running for <dir>; exiting.“, Exit-Code 0, unter 100 ms; das laufende Relay bleibt `connected`/`listening`.
+  Nach dem Beenden ist der Ordner wieder frei. Auf Linux kein Fenster, keine Konsole (TTY ?), nur UDP-Sockets auf 7778 und einen Ephemeral-Port.
+
+## Härtung: Zustand des Spiels zur Unzeit ändern (Zweig feat/hardening) — noch nicht im Labor gelaufen
+
+### H1 Welt-Kopie, während die Joinerin läuft
+- Schritte: a Host, b Joinerin, beide auf der Farm (`mp_lab_farm`), b steht auf Gras/Ernte. Auf b `lab.sh key b d` gedrückt halten (xdotool keydown d, 3 s) und in dieser Zeit
+  `mmapi.py b mp_lab_resync` (löst `mp_resync` aus, der Host antwortet mit einer Kopie) mehrmals wiederholen; zusätzlich Relay von b kurz beenden und neu starten (SnapshotRequest nach Verbindung).
+  Danach `mmapi.py b mp_lab_where` und den Log von b auf „bad object undefined“ prüfen.
+- Erwartet: kein Laufzeitfehler (obj_ari.gml:417/601), b läuft weiter, `world applied` im Log. Vor dem Fix: Absturz, sobald die Kopie in dem Bild ankommt,
+  in dem b auf eine Kachel mit Objekt tritt (Teppich, Gras-Objekt). Kontrolle: nach der Kopie schickt b keine Sammel-Ereignisse an den Host
+  (`mp_ev_queue` leer, Host-Farm unverändert).
+
+### H2 Welt-Kopie, während die Joinerin in einem Stall steht
+- Schritte: a Host, b Joinerin, ein Stall oder Hühnerhaus steht (`mp_lab_stable_build`), b geht hinein (`mmapi.py b mp_lab_enter <bk>`), auf dem Boden dort liegt ein Gegenstand
+  (`mp_lab_ground_all` auf b merken). Dann `mmapi.py b mp_lab_resync` bzw. Relay von b neu starten. Danach `mp_lab_where` und `mp_lab_animals` auf b, `mp_lab_ground_all` auf b.
+  Zusatz Host: Host steht im Stall, wirft dort einen Gegenstand, b löst eine Kopie aus, b geht in denselben Stall.
+- Erwartet: b steht danach im selben Stall (nicht in einem leeren Stall derselben Art), Tiere und Bodengegenstände wie vor der Kopie; `mp_lab_ground_all` des Hosts zeigt den
+  Gegenstand in der Liste dieses Stalls, nicht im Stall-Muster; Autosave von b legt die Position im Stall ab. Vorher: leerer Stall, Gegenstände im falschen Gitter.
+
+### H3 Rolle wechseln, während sie im Bett wartet
+- Schritte: a Host, b Joinerin verbunden. Host steht wach am Bett-Rand und schläft nicht. b geht zu ihrem Bett (`e`) und wählt „Sleep“ (Wartebild, sie liegt, `mp_lab_where` / Gesicht SleepLoop).
+  Währenddessen auf b `mmapi.py b mp_lab_role off` (entspricht Pause-Menü → Co-op → Solo).
+- Erwartet: sie steht sofort auf (Zustand Default, läuft mit den Pfeiltasten), kein Liegen ohne Ausgang; `global.mp_bed_wait` leer (`zw` in `out.json` false).
+  Danach `mp_lab_role join` und wieder ins Bett: Wartebild erscheint wie vorher. Vorher: sie blieb liegen, bis die Rolle wieder an war.
+  Gegenprobe: eine Szene hat sie übernommen (Zustand nicht Dummy): Rollenwechsel greift nicht in den Zustand ein.
+
+### H4 Abgabekiste offen, während der Partner die Stufe abgibt
+- Schritte: eine Quest mit Abgabekiste (wie in der Abgabekisten-Probe oben: `quest start repair_the_mill`, Kiste steht bei beiden). b öffnet die Kiste (`e` an der Kiste, Lagerfenster
+  bleibt offen, `mmapi.py b mp_lab_box repair_the_mill "" 0` zeigt sie). Auf a: `lab.sh cmd a "quest progress repair_the_mill"` (Abgabe, `p_qg` erreicht b). 3 s warten, dann b: Escape (Fenster schließen).
+  Dasselbe mit der letzten Stufe (`p_qd`). Zusatz: a hebt eine Truhe auf (Hacke/Pick), die b gerade offen hat; b schließt das Fenster.
+- Erwartet: das Lagerfenster von b geht von selbst zu (oder lässt sich ohne Fehler schließen), kein Laufzeitfehler „renderer“/„node“ im Log von b (StorageMenu.gml:4-8),
+  die Kiste ist bei b weg. Vorher: Absturz beim Schließen auf der zerstörten Kisten-Instanz.
+
+### H5 Spiel des Partners endet, das Relay läuft weiter
+- Schritte: a Host, b Joinerin verbunden (Relay beider Seiten läuft). Auf b schläft sie ein: Bett, `e`, `e` (Tagesende-Bild, `zz` true in ihrer `out.json`). Auf a steht der Host wach am Bett.
+  Dann das Spiel von b hart beenden (`kill <pid des b-Spiels>`, nicht das Relay), oder `mmapi.py b mp_lab_to_title` (Titelbild, Rolle aus; `out.json` bleibt stehen).
+  Auf a: 20 s warten, dann Bett, `e`; außerdem `mmapi.py a mp_lab_ghost` und die Uhr (`clk` in a's `out.json`) beobachten. Umgekehrt: Host-Spiel beenden, Uhr der Joinerin (`clk` in b's `out.json`) zweimal im Abstand 5 s.
+- Erwartet: nach etwa 15 s zählt der Partner als nicht da: Bett öffnet ohne Warte-Hinweis (a schläft sofort ein, Tagesende läuft ohne „Waiting...“), der Geist verschwindet,
+  bei der Joinerin läuft die Uhr wieder von selbst weiter, nachdem das Host-Spiel weg ist. Vorher: „Waiting...“ ohne Ende, der Geist stand im Bett, die Uhr der Joinerin stand.
+  Kommt der Partner zurück (Spiel neu gestartet, `out.json` ändert sich), ist er sofort wieder da. Ein älterer Mod ohne Zähler `t` wird nie als weg gewertet.
+
+### P2 Kein Ruckler alle 3 s (Zweig feat/smooth; P1 mit den Vergleichszahlen steht auf release/5.1)
+- Hintergrund: 5.1 hatte alle 3 s einen Tick von 20 bis 25 ms (`mp_prog_fact_poll` las und verglich alle Weltfakten auf einmal, `mp_progress_tick` max 19 bis 22 ms,
+  `mp_tick` max 5 bis 7 ms durch `mp_scan_storage`). Jetzt: Fakten in Scheiben über 60 Bilder (`mp_prog_fact_begin`/`mp_prog_fact_step`), die 7 Abfragen auf verschiedenen Ticks,
+  Truhen-Scan in Scheiben, Statusdatei-Lesen (`partner_up`) nicht mehr auf einem Tick-Bild.
+- Schritte: a Host, b Join, verbunden (tools/lab-up.sh). Für Sync-Intervall 3 und danach 6 (`deulo_mp_apply_interval` / Co-op-Tab „Advanced“), je auf a und b:
+  1) auf der Farm: 6 s warten, `mmapi.py <a|b> mp_lab_session` einmal aufrufen (setzt die Zähler zurück), 62 s auf der Farm hin- und herlaufen (Pfeiltasten über `lab.sh key`
+  oder von Hand), `mmapi.py <a|b> mp_lab_session` noch einmal; `perf.tick_us_max`, `perf.tick_us_avg` und `perf.job_us` lesen (Höchstwert je Job in µs).
+  2) dasselbe in der Stadt (`lab.sh cmd <a|b> "warp town"` o. ä., beide dort).
+  3) Fakt-Sync: nach den 62 s auf a `lab.sh cmd a "t2 write mp_probe_a 7"`, höchstens 4 s warten, `mmapi.py b mp_lab_fact mp_probe_a`; dann `lab.sh cmd b "t2 write mp_probe_b 9"`,
+  `mmapi.py a mp_lab_fact mp_probe_b`; dann auf a `lab.sh cmd a "t2 write mp_probe_a 8"` (Änderung eines vorhandenen Fakts) und wieder lesen.
+  Läuft das echte Spiel (`pgrep -f "reaper SteamLaunch AppId=2142790"`), im Bericht vermerken.
+- Erwartet: `perf.tick_us_max` unter etwa 4 bis 5 ms bei Intervall 3 und 6 (P1 5.1: 25 ms), kein einzelner Job in `job_us` über etwa 2 ms
+  (`facts` = größte Scheibe, `fact_read` = der eine Lese-Aufruf je 3 s, `quests`, `boxes`, `museum`, `seals`, `npcs`, `animals`, `home`, `gold`, `renown`, `scan_grid`, `scan_items`,
+  `scan_storage`, `scan_animals`, `write_state`, `read_state`, `partner_up`). Ist `fact_read` noch über 3 ms, kostet schon der native Aufruf `t2_read_world` das, dann die Fakten
+  anders holen (nur `T2R.world_fact_names()` und `T2R.read` je Scheibe). Ist `fact_read` auf Größe von `T2R.read_world` (mehr als 10 ms), lief der Rückfall (`t2_read_world` nicht aufrufbar):
+  dann steht „progress facts failed“ nicht im Log, aber der Wert ist nicht besser als vorher.
+  Fakt-Sync wie vorher: jeder Testfakt kommt in höchstens etwa 4 s an (alter Stand: 3 s plus Zustellung), der geänderte Fakt trägt den neuen Wert, in `lab.sh log a|b 50` keine
+  „progress ... failed“-Zeilen, keine Wiederholung des Fakts vom Empfänger (kein Echo: `mp_lab_session` `evq` wächst danach nicht um weitere `p_fc`).
+- Nach einer Welt-Kopie (`mmapi.py b mp_lab_resync`, 10 s warten) dieselbe Fakt-Probe noch einmal: Sync läuft weiter, kein Schwall alter Fakten von b an a.
+
+## Partnerin als Person: Namensschild, Meldungen, sauberes Beenden (Zweig feat/presence)
+
+Alle Tests: **noch nicht im Labor gelaufen.** Voraussetzung: `tools/lab-up.sh` (a = Host, b = Joinerin, verbunden), MMAPI-Agent
+auf beiden (`tools/lab.sh cmd a "mmapi agent on"`, ebenso b), beide auf der Farm (`tools/mmapi.py a mp_lab_farm`, `... b mp_lab_farm`).
+`<Name a>` und `<Name b>` sind die Figurennamen. Lesehilfe: `tools/mmapi.py <a|b> mp_lab_presence` (Verbindung `cur`, `lost`, `bye`,
+`closed`, Schild `tag`, anstehendes Verlassen `quit_at`). Alles, was Aussehen oder Spielverhalten betrifft, ist **ungeprüft**, bis ein Bildschirmfoto es zeigt.
+
+### P1 Namensschild (ab 5.2.0-beta3: nur bei Maus auf der Figur, 3 s nach dem Auftauchen, am Gamepad beim Interaktionsziel)
+- Schritte: b 3 Kacheln neben a stellen. Sofort `tools/lab.sh shot a /tmp/p1.png` (innerhalb von 3 s), nach 5 s `tools/mmapi.py a mp_lab_presence`.
+  Dann die Maus von a auf die Figur von b stellen (Mauszeiger über Beine bis Kopf), Foto; Maus weg, Foto nach 1 s.
+- Erwartet: In den ersten 3 s `tag: {on: true, name: "<Name b>"}` und der Name steht mittig über dem Kopf von b (nicht links oben versetzt), auf der Meldungsplatte,
+  in der Schrift und den Farben der Meldungen, ganz lesbar, die Platte folgt b beim Gehen ohne Zittern. Danach `on: false`, solange die Maus nicht auf b liegt;
+  Maus auf b: `on: true`; Maus weg: `on: false`. Gamepad (Eingabe am Spiel auf Gamepad stellen): `on: true`, solange b der Interaktionspunkt ist (Hinweis „Geben“ erscheint), sonst `false`.
+  Wieder `on: true` für 3 s, wenn b den Ort verlässt und zurückkommt. (Ungeprüft: Lage -48 px, Mitte, Größe, Lesbarkeit, Ebene über der Welt, Trefferfläche ±12 px, `mouse_x()` mit Kamerazoom.)
+- Gegenprobe: `tools/mmapi.py b mp_lab_presence` zeigt `<Name a>` auf b.
+
+### P2 Schild nur am selben Ort und nie in Szenen
+- Schritte: b in ein Gebäude schicken (`tools/mmapi.py b mp_lab_enter <Gebäudeschlüssel>`), 2 s warten, `mp_lab_presence` auf a.
+  Zurück auf die Farm. Danach auf a `tools/mmapi.py a mp_lab_trigger repair_the_bridge_pt_2` (b am selben Ort, wie G2), während die Szene läuft `mp_lab_presence` auf a und Foto.
+- Erwartet: Nicht am selben Ort: `tag.on: false`, kein Schild. In der Szene `tag.on: false`, beide Figuren bleiben sichtbar (`mp_lab_ghost`: `visible: true`).
+  Nach der Szene `tag.on: true`. Am Tagesende-Bild (beide schlafen) ebenfalls kein Schild.
+
+### P3 Meldung beim Kommen, keine beim eigenen Beitritt, keine im Titelbild
+- Schritte: Beide Spiele zum Titelbild (`lab.sh role` bleibt, Spielstand laden). Erst a laden, Rolle Host (Spielstand mit Rolle oder `tools/lab.sh role a host`),
+  dann b laden mit Rolle Join. Auf a und b je ein Foto 3 s und 10 s nach dem Laden.
+- Erwartet: Auf a erscheint nach etwa 1 s „<Name b> joined your farm.“ (einmal). Auf b erscheint **keine** Meldung zum eigenen Beitritt.
+  Im Titelbild beider Spiele nie eine Meldung (`mp_lab_presence` dort: Agent antwortet nicht oder `queued: 0`).
+
+### P4 Verbindungsabbruch und Rückkehr
+- Schritte: `kill "$(cat ~/.cache/mistria-lab/b/relay.pid)"`. Nach 4 s Foto auf a und b. Dann `tools/lab.sh relay b join`, nach 5 s Foto auf a und b.
+- Erwartet: Nach 1,5 bis 3 s auf a „Lost connection to <Name b>. Reconnecting...“ (einmal, nicht wiederholt). Nach dem Neustart auf a „Back with <Name b>.“,
+  `lost: false`. Auf b dieselben Meldungen mit a als Namen, falls b ihr Relay-Status auf „connecting“ stellt (ungeprüft: das Verhalten des Gast-Relays bei Abbruch).
+  Keine Meldung „joined your farm“ bei der Rückkehr.
+
+### P5 Kurzes Flackern bleibt still
+- Schritte: `kill "$(cat ~/.cache/mistria-lab/b/relay.pid)"; tools/lab.sh relay b join` in einer Zeile. Foto auf a nach 5 s.
+- Erwartet: Kommt b in weniger als 1,5 s zurück, keine Meldung auf a; sonst höchstens „Lost connection...“ gefolgt von „Back with...“, nie doppelt.
+  (Ungeprüft: wie schnell das Relay wieder meldet.)
+
+### P6 Schlafen mit Namen
+- Schritte: a geht ins Bett (`e`, `e`, wie „Beide schlafen“), b bleibt wach. Foto auf b sofort, Foto auf a am Tagesende-Bild.
+  Danach b schlafen (`lab.sh cmd b "clock jump 25 55"`).
+- Erwartet: Auf b erscheint „<Name a> went to bed.“ (einmal) beim Hinlegen. Auf a steht am Tagesende „Waiting for <Name b>...“ statt „Waiting...“,
+  beim Aufwachen von b wird der Knopf wieder „Next Day“. Legt sich b selbst ins Bett, bevor a liegt, erscheint auf b die Meldung nicht.
+
+### P7 Host beendet: Rückfrage
+- Schritte: Auf a Escape, Reiter „Exit“ (Foto, Klick per `tools/lab.sh click a <x> <y>`), „Return to main menu“.
+- Erwartet: Fenster „Close the farm?“ mit „<Name b> will be disconnected.“, Knöpfe „Keep open“ (Esc) und „Close farm“ (E). „Keep open“ lässt alles wie vorher
+  (`mp_lab_presence` `quit_at` leer, b verbunden). „Close farm“ blendet nach etwa 1 bis 1,5 s zum Titelbild aus, `quit_at` wird gesetzt und danach leer.
+  Unterdrückt: Ist b nicht verbunden (Relay von b beendet), erscheint **kein** Fenster, das Spiel geht wie bisher zum Titel.
+
+### P8 Gast erfährt vom Schließen
+- Schritte: P7 mit „Close farm“; auf b ein Foto 3 s danach. Nacheinander (neu aufbauen) „Back to title“ und „Keep playing alone“ prüfen.
+- Erwartet: Auf b erscheint „<Name a> closed the farm.“ mit „You can keep playing on your own.“ und den Knöpfen „Back to title“ (Esc) und „Keep playing alone“ (E);
+  vorher **keine** Meldung „Lost connection“. „Back to title“ blendet zum Titelbild aus. „Keep playing alone“ lässt b weiterspielen, `mp_lab_presence` `role: "off"`,
+  kein Schild, keine Meldungen mehr. Während b in einem Menü, einer Szene oder in der Mine ist, kommt das Fenster erst danach (ungeprüft: Rückkehr zur Welt).
+
+### P9 Gast geht: Host wird informiert
+- Schritte: Auf b Escape, „Exit“, „Return to main menu“.
+- Erwartet: Kein Fenster auf b, nach 1 bis 1,5 s Titelbild. Auf a erscheint „<Name b> left the farm.“, **nicht** „Lost connection“ (`bye: true` in `mp_lab_presence` a).
+  Lädt b wieder und tritt bei, erscheint auf a wieder „<Name b> joined your farm.“.
+
+### P10 Solo bleibt wie bisher
+- Schritte: `tools/lab.sh role a off`, Escape, „Exit“, „Return to main menu“. Vorher `tools/mmapi.py a mp_lab_presence`.
+- Erwartet: Kein Fenster, direkt Titelbild wie im Originalspiel. `tag` leer, `queued: 0`, keine Meldungen. Die Zeile „Quit to desktop“ steht weiter da.
+
+
+## Beitritt und Aufwachen ohne Ruckeln (Zweig feat/joinflow)
+
+Alle Tests: noch nicht im Labor gelaufen. Ungeprüft (nicht aus dem Spiel-GML beweisbar): `file_exists` auf einer Tresor-`.sav`,
+ob `LOAD_SEQUENCE.text.set_key` den lokalen Text mit `wrap_for_local` annimmt, der Zeitpunkt des Raumwechsels nach dem Taxi
+und das Verhalten, wenn mitten im Schwarzbild eine Szene beginnt. `mp_lab_session` zeigt `fade` (`out`, `swap`, `in`, sonst leer).
+
+### J1 Beitritt hinter dem Schwarzbild
+- Schritte: Beide auf der Farm, a Host, b Join (`lab-up.sh`), Beitritt auslösen. Auf b: Bildschirmfotos im Abstand 1 s, `mmapi.py b mp_lab_session`.
+- Erwartet: Bild wird schwarz, unten links „Joining <Name von a>'s farm...“, Welt wechselt im Schwarzbild, danach blendet das Bild wieder ein
+  (`fade` danach leer, `adopted: true`). Kein „Save complete“ rechts unten. Welt entspricht a (`mp_lab_where`).
+
+### J2 Aufwachen
+- Schritte: Beide schlafen (Tag n → n+1). Auf b nach dem Aufwachen Bildschirmfotos 1 s, `mp_lab_session`.
+- Erwartet: Schwarzbild mit „Waking up...“, Welt von a im Schwarzbild übernommen, Einblenden, `synced_cal` = `host_cal`, `fade` leer.
+  Wiederholen mit zwei Nächten hintereinander: jedes Mal gleich, nie ein hängendes Schwarzbild.
+
+### J3 Nichts während Szene oder Figurenerstellung
+- Schritte: Auf b eine Szene laufen lassen (`mp_lab_trigger`) und eine leere Datei `mp_apply_world` im `mp_dir()` von b anlegen; zweiter Lauf mit offener Figurenerstellung (neues Spiel).
+- Erwartet: Kein Ausblenden, `mp_lab_session` zeigt `apply_pending: true`, bis Szene bzw. Figurenerstellung zu ist; danach einmal Aus- und Einblenden.
+
+### J4 Kein Schwarzbild im Fehlerfall
+- Schritte: Auf b `world_snapshot.json` im `mp_dir()` mit kaputtem Inhalt (`{"locations":1}`) ablegen, `mp_apply_world` anlegen.
+- Erwartet: Bild blendet innerhalb 2 s wieder ein, im Log b „apply failed“ oder „world applied: 0/…“, `fade` leer, Spiel bedienbar.
+  Ohne Snapshot-Datei: kein Ausblenden, nur Log „no world_snapshot.json“.
+
+### J5 Solo bleibt unverändert
+- Schritte: Rolle Solo, Spiel laden, einen Tag schlafen.
+- Erwartet: Kein „Joining“/„Waking up“, keine Rolle-Änderung, Verhalten wie 5.1.
+
+### S1 Eine Sicherung statt vieler (Punkt 13)
+- Schritte: Vor dem Test `ls ~/.local/share/FieldsOfMistria/saves` (Labor: Datenordner des Laborspiels) notieren. Auf b nacheinander Join, Solo, Join, Host, Join wählen, einmal beitreten.
+- Erwartet: Höchstens zwei neue Dateien `game-<id>-1000000001.sav` (Host) und `game-<id>-1000000002.sav` (Join), keine `game-<id>-<Zufallszahl>.sav`.
+  Die Dateien erscheinen in der Laden-Liste, Weiterspielen (Continue) lädt weiterhin den neuesten Spielstand. Marker `backup_<id>_<Rolle>.json` im Mod-Datenordner.
+- Ungeprüft: Dass das Laden der festen Sicherung funktioniert (Laden-Liste, Datei öffnen) und dass `file_exists` die Tresor-Datei findet.
+
+### S2 Sicherung bleibt die erste
+- Schritte: Nach S1 auf b im Spiel Gold ändern (`mp_lab_where` vorher/nachher), erneut Join wählen, Änderungsdatum der Join-Datei prüfen.
+- Erwartet: Datei unverändert (Änderungsdatum gleich), Log „hard save kept ... backup exists“.
+
+## Quest-Bereich-Szenen warten (Zweig feat/questscene)
+Alle Tests: noch nicht im Labor gelaufen. Voraussetzung: `tools/lab-up.sh` (a = Host, b = Joinerin, verbunden). Testquest
+`museum_donation_wanted` (eine Etappe, Szene `museum_donation_wanted` im Ort `museum_entry`, ohne Bereichsgrenze, `story_quests.toml:85-92`).
+Helfer: `mmapi.py <a|b> mp_lab_intro` (`qh` = gehaltene Szene, `qloc` = Ort des Ziels, -7777 solange gehalten),
+`mp_lab_qtarget <quest>` (Ort, auf den das Ziel zeigt), `mp_lab_story`, `mp_lab_where`. Laufen: xdotool keydown/keyup d/a/w/s auf dem DISPLAY der Instanz.
+Ungeprüft in allen Tests: dass die Konsole `goto museum_entry` den Ort kennt; sonst zu Fuß hinlaufen.
+
+### Q1 Allein im Bereich: Hinweis, Figur bleibt frei
+- Schritte: 1) `lab.sh cmd a "quest start museum_donation_wanted"`; 3 s warten; `mmapi.py b mp_lab_story "" museum_donation_wanted "" ""`
+  (stage 0; sonst `lab.sh cmd b "quest start museum_donation_wanted"` und 3 s warten). 2) `lab.sh cmd b "goto farm"`.
+  3) `mmapi.py a mp_lab_qtarget museum_donation_wanted` → `loc` L notieren. 4) `lab.sh cmd a "goto museum_entry"`; 3 s warten;
+  `lab.sh shot a`; `mmapi.py a mp_lab_intro`; `mmapi.py a mp_lab_qtarget museum_donation_wanted`; `mmapi.py a mp_lab_where` (tx, ty notieren).
+  5) a läuft 1 s nach rechts (xdotool keydown d, 1 s, keyup d); `mmapi.py a mp_lab_where`.
+- Erwartet: Keine Szene (`sc: ""`), Hinweis „Waiting for <Name von b> to arrive...“, `qh: "museum_donation_wanted"`, `qloc: -7777`,
+  `mp_lab_qtarget` `loc: -7777`. Log a „scene museum_donation_wanted waits for the partner (quest area held)“. Nach Schritt 5 hat sich `tx` geändert
+  (Figur frei, nicht eingefroren). `mp_lab_story museum_donation_wanted "" …` `seen: false`, Quest weiter Etappe 0 und nicht erledigt.
+
+### Q2 Partnerin kommt: Start auf beiden, Quest einmal weiter
+- Schritte: Nach Q1, a bleibt im Museumseingang. Gold G notieren (`mp_lab_where`). `lab.sh cmd b "goto museum_entry"`; alle 2 s
+  `mmapi.py a mp_lab_intro` und `mmapi.py b mp_lab_intro` (bis `sc` gesetzt), dann Szene mit `lab.sh key a e` bzw. `lab.sh key b e` im Wechsel
+  durchspielen. Danach `mp_lab_story museum_donation_wanted museum_donation_wanted "" ""` auf a und b, 20 s später `mp_lab_where` beider.
+- Erwartet: Innerhalb etwa 2 s nach Ankunft Szene auf beiden (`sc` gleich, `n` folgt). Log a „quest area scene released“, „starts on both“;
+  Log b „started with the partner“. Davor `qloc` zurück auf L (nicht -7777). Danach `seen: true` beide, Quest erledigt (`done: true`, stage „none“) auf
+  beiden, Gold G+100 auf beiden, nicht G+200. Die Szene läuft nicht ein zweites Mal beim Verlassen und Betreten.
+
+### Q3 Bereich oder Raum verlassen gibt frei
+- Schritte: Wie Q1 Schritt 1-4 (b auf der Farm). a verlässt den Museumseingang durch die Tür (zu Fuß oder `lab.sh cmd a "goto farm"`);
+  nach 2 s `mmapi.py a mp_lab_intro` und `mmapi.py a mp_lab_qtarget museum_donation_wanted`. Dann `lab.sh cmd a "goto museum_entry"` erneut, 3 s warten.
+- Erwartet: Nach dem Verlassen `qh` undefiniert, `loc` wieder L. Beim erneuten Betreten wieder Hinweis und `qh` gesetzt (kein Dauerblinken: der Hinweis
+  höchstens alle 10 s). Zweiter Hinweis ändert nichts an der Quest.
+
+### Q4 Verbindung weg: Szene spielt allein
+- Schritte: Wie Q1 Schritt 1-4. `kill "$(cat ~/.cache/mistria-lab/b/relay.pid)"`; 5 s warten; `mmapi.py a mp_lab_intro` und Bildschirmfoto a.
+- Erwartet: Innerhalb etwa 3 s `qh` undefiniert, `loc` wieder L, die Szene startet auf a von selbst (Quest-Prüfung im nächsten Bild), kein Hinweis
+  mehr; nach der Szene Quest erledigt, Gold +100 einmal.
+
+### Q5 Rollenwechsel und Titelbild räumen auf
+- Schritte: Wie Q1 Schritt 1-4. (a) `mmapi.py a mp_lab_role off`; 1 s warten; `mmapi.py a mp_lab_qtarget museum_donation_wanted`; `mmapi.py a mp_lab_role host`.
+  (b) Erneut Q1 Schritt 4, dann `mmapi.py a mp_lab_to_title`; im Spiel „Continue“ (`lab-up.sh`-Weg), `mmapi.py a mp_lab_qtarget museum_donation_wanted`;
+  `lab.sh cmd a "goto museum_entry"` ohne verbundene Partnerin (b noch aus).
+- Erwartet: (a) `loc` L schon nach 1 s, kein -7777 mit Rolle off. (b) Nach dem Neuladen `loc` L; ohne Partnerin startet die Szene sofort
+  (nicht -7777, kein Dauer-Warten bis zum Neustart des Spiels).
+
+### Q6 Ein fremdes Szenenende zahlt die Quest nicht aus
+- Schritte: Wie Q1 Schritt 1-4 (a hält). Auf a eine kurze, noch nicht gesehene, nicht quest-bezogene Szene per Konsole abspielen (z. B. `lab.sh cmd a "mist run <szene>"`;
+  Name noch auszusuchen, `beach_secret` aus G3 ist ungeprüft), Ende abwarten. `mp_lab_story "" museum_donation_wanted "" ""` auf a.
+- Erwartet: Quest bleibt Etappe 0, nicht erledigt, Gold unverändert (kein Auszahlen über `arbitrary_quest_to_progress`). Während der Szene `qh` undefiniert, `loc` L.
+
+### Q7 Rückfall, Gespräche und andere Quests
+- Schritte: (a) G1-G4 und H1 erneut (Auslöser-Szenen und gemeinsamer Start im selben Raum unverändert). (b) Beide im Museumseingang, dann erst die Quest starten:
+  Szene startet sofort auf beiden ohne Warten. (c) Eine zweite Quest mit eigenem Quest-Bereich im selben Raum, während die erste hält (nur wenn eine solche Paarung gefunden wird):
+  die zweite spielt allein wie bisher, es entsteht kein Hin und Her (`qh` bleibt bei der ersten). (d) Solo: `mp_lab_role off` auf a, Quest-Szene betreten.
+- Erwartet: (a) wie in den Einzeltests. (b) Log „starts on both“, ohne „waits“. (c) kein Flackern, kein Ruckeln. (d) Szene sofort, kein Hinweis.
+
+## Haus und Deko (Zweig feat/housing)
+
+Alle Tests: noch nicht im Labor gelaufen, Zweig gebaut ohne Spielstart. Vorbereitung: Zweig deployen (nur Labor), `tools/lab-up.sh`, beide
+`mmapi.py <a|b> mp_lab_farm`. Nach jedem Schritt `tools/lab.sh log a 300 | grep -E "MOMI-MP|failed|error"` (und b); jede neue `failed`-Zeile
+zuerst beheben. Zustand: `mp_lab_flags` (farm_expanded, home, upper, variant, wallpapers, floorings, recipe_bridge, recipe_stairs, scrolls),
+`mp_lab_rugs`, `mp_lab_table <cx> <cy>`. Änderungen am Haus mit `mp_lab_house <was> <wert>` (zahlt nichts, nimmt kein Material).
+
+### HU1 Hausfassade
+- Schritte: a `mp_lab_house variant adobe_one` (snake_case wie `variant` aus `mp_lab_flags`; anderer Name als der aktuelle); 3 s warten; b `mp_lab_flags`.
+  b betritt danach das Haus und verlässt es; Screenshot b (`lab.sh shot b`) der Farm. Danach Tag schlafen lassen.
+- Erwartet: b `variant` gleich a, ein Hinweis bei b „{name} gave the house a new look.“ (genau einer); Fassade nach dem Wiederbetreten neu;
+  nach dem Morgen unverändert. Ob die Fassade ohne Raumwechsel sofort neu gezeichnet wird: ungeprüft.
+
+### HU2 Hausausbau und Obergeschoss
+- Schritte: a `mp_lab_house upgrade 1`, danach `mp_lab_house upper`, Gold vorher und nachher auf beiden (`mp_lab_where`).
+- Erwartet: b `home` 1, dann `upper` true, je ein Hinweis („upgraded the house.“, „built the upper floor.“); Gold ändert sich durch den Aufruf nirgends
+  (der Aufruf zahlt nicht). Mit echtem Kauf bei a: Gold und Material nur bei a, Gold bei b unverändert (nur der Käufer zahlt).
+
+### HU3 Hoferweiterung
+- Schritte: a `mp_lab_house expand`; b `mp_lab_flags`.
+- Erwartet: b `farm_expanded` true, ein Hinweis „{name} expanded the farm.“; bei einer zweiten p_hm-Meldung (Morgen) kein weiterer Hinweis.
+
+### HU4 Rezept-Schriftrolle genau einmal
+- Schritte: b hat weder FarmBridge noch Stairs (`mp_lab_flags` → `recipe_bridge`, `recipe_stairs` false); a erweitert den Hof (HU3).
+  Danach `mp_lab_count crafting_scroll` bei b (Wert vorher merken). Wiederholen mit Obergeschoss (`recipe_stairs`).
+- Erwartet: b bekommt je eine Schriftrolle (+1) und den Hinweis „{name} shared a recipe scroll with you.“; ein zweites p_hm (Morgen) gibt keine
+  weitere. Kennt b das Rezept schon (`recipe_bridge` true), gibt es keine Schriftrolle. Bei a ändert sich nichts. Volles Inventar bei b:
+  ob die Schriftrolle am Boden landet, ungeprüft.
+
+### HU5 Tapete und Boden im selben Raum
+- Schritte: a und b stehen im selben Hausraum. a `mp_lab_house wallpaper spring_pink`, danach `mp_lab_house flooring <Bodenname aus mp_lab_flags.floorings>`.
+- Erwartet: bei b wechselt der Raum nach höchstens 3 s ohne Verlassen des Raums (Screenshot b), kein zusätzlicher Gegenstand am Boden von b
+  (`mp_lab_ground_all`). Steht b in einem anderen Raum, erscheint die Tapete beim Betreten. Mitten im Spiel zeichnet `apply_wallpaper` neu: ungeprüft
+  (das Spiel ruft es selbst mitten im Spiel auf, AriFsm.gml:2693).
+
+### HU6 Teppich live
+- Schritte: a `lab.sh cmd a "add_item basic_area_rug_yellow 1"`, Teppich im Westflügel setzen (`mp_lab_use`), 3 s warten; b im selben Raum
+  `mp_lab_rugs`. Dann a entfernt ihn (`mp_lab_rug_erase <cx> <cy>`, gibt keinen Gegenstand zurück), 3 s warten, `mp_lab_rugs` bei b und `mp_lab_ground_all` bei b.
+- Erwartet: b sieht den Teppich ohne den Raum zu verlassen, `mp_lab_rugs` auf beiden gleich; nach dem Aufheben bei b weg, bei b kein Gegenstand am
+  Boden (a bekommt vom Helfer nichts zurück). Lage des Teppichs (erste Zelle gleich der linken oberen) ungeprüft; Abweichung zeigt `mp_lab_rugs`.
+
+### HU7 Kein Echo
+- Schritte: nach HU6 stellt b einen Stuhl (`add_item`, `mp_lab_use`) und wartet 10 s; danach `mp_lab_rugs` auf beiden.
+- Erwartet: Teppich bleibt auf beiden, kein doppelter Teppich, keine rspawn/rgone-Schleife im Log (`grep -c rspawn` ändert sich nicht ohne neue Aktion);
+  der Stuhl erscheint bei a.
+
+### HU8 Dinge auf dem Tisch live
+- Schritte: a stellt `basic_table_oak`, legt ein Deko-Stück darauf (ein kleines Stück, das auf Möbel passt; Name aus `mp_lab_table <cx> <cy>`
+  ablesen, ungeprüft welches passt). 3 s warten; b `mp_lab_table <cx> <cy>`. Dann `mp_lab_table_erase <cx> <cy>` bei a.
+- Erwartet: b zeigt dieselben Dinge (`things`, `rendered` gleich der Zahl), nach dem Entfernen bei b leer, bei b kein Gegenstand am Boden. Am Tisch
+  von b liegt das Ding sichtbar (`rendered` > 0): ungeprüft. Gleichzeitiges Bearbeiten desselben Tisches: der Letzte gewinnt.
+
+### HU9 Tisch mit Inhalt neu gestellt
+- Schritte: a stellt einen Tisch mit zwei Dingen, b im Raum sieht sie. a hebt den Tisch auf (Pick) und stellt ihn wieder hin.
+- Erwartet: beim Aufheben verschwinden Tisch und Dinge bei b (gone), bei b nichts am Boden (`mp_lab_ground_all`); die Dinge fallen bei a auf den
+  Boden, der neue Tisch ist bei beiden leer. Legt a sie wieder auf, kommen sie per csub bei b an; `mp_lab_table` auf beiden gleich, keine Doppelungen.
+
+### HU10 Allein spielen
+- Schritte: `lab.sh` nur Instanz a, ohne Verbindung. `mp_lab_house variant adobe_one`, Teppich setzen und aufheben, Tisch belegen.
+- Erwartet: Spiel wie ohne Mod: kein Hinweis, keine Schriftrolle, keine `failed`-Zeile; `mp_lab_rugs` zeigt die Teppiche des Raums.
+
+### HU11 Speicherstand ohne Mod
+- Schritte: nach HU1 bis HU9 beide Spielstände speichern (schlafen), Spiel ohne Mod starten (`mods` leer, nur Labor).
+- Erwartet: beide Stände laden, Haus, Teppiche und Tisch unverändert. Das Mod schreibt keine neuen Spielstandfelder.
+
+### HU12 Eigenes Zimmer, eigenes Bett (nur Prüfung nach feat/bed)
+- Kein Bau in diesem Zweig. Nach feat/bed: a und b stellen je ein Bett; Verhalten beim Einschlafen und mit feat/marry (Ehepartner-Bett) abgleichen
+  (ungeprüft). Absprache mit feat/marry vor dem Test.
+
+## Heirat (Zweig feat/marry, Version 5.1.0) – noch nicht im Labor gelaufen
+
+Alle Fälle sind **noch nicht im Labor gelaufen**. Vorher: mod/gml/MpLab.gml (neue Hilfen `mp_lab_marriage`, `mp_lab_bond`, `mp_lab_bond_reset`, `mp_lab_ask`, `mp_lab_popup`, `mp_lab_cal_pick`, `mp_lab_give`) bereitstellen, `tools/deploy.sh`, `tools/lab-up.sh`, dann `tools/lab.sh cmd a "mmapi agent on"` und `tools/lab.sh cmd b "mmapi agent on"`. Beide auf der Farm, nebeneinander (`mp_lab_farm`), beide wach. Zurücksetzen vor jedem Fall: `tools/mmapi.py a mp_lab_bond_reset` und `tools/mmapi.py b mp_lab_bond_reset` (nur Labor, kein Spielerknopf). Zum Lesen: `tools/mmapi.py <a|b> mp_lab_marriage` (Felder bond, out, inq, cal, wed, ring, scroll, recipe, partner mb/mwd/mv). Fenster schließen: `tools/mmapi.py <a|b> mp_lab_popup yes|no`. Wartezeiten 3 s zwischen Befehlen.
+
+### M1 Ask Out: Ja, Nein, keine Antwort
+- Schritte: 1. `tools/mmapi.py a mp_lab_ask a 9` (leere Hand, Slot 9 leer lassen) → „asked“. 2. 3 s warten. Auf b ein Fenster „{a} would like to start dating you.“ (`tools/lab.sh shot b`), `tools/mmapi.py b mp_lab_popup yes`. 3. 3 s warten. `mp_lab_marriage` auf a und b. 4. Reset auf beiden, Wiederholung mit `mp_lab_popup no` auf b. 5. Reset, Wiederholung, auf b nichts tun, 70 s warten (`mp_lab_marriage` auf a: out leer). 6. Ohne Reset nach Schritt 3 erneut `mp_lab_ask a 9` auf a und auf b.
+- Erwartet: Schritt 3: beide bond.b "dating", gleiches bond.v (1), beide scroll 1 (Rezeptrolle), a und b zeigen Toast „You and {} are dating now.“. Schritt 4: bond "none", a zeigt „{} isn't ready yet.“. Schritt 5: a zeigt „{} didn't answer.“ nach 60 s; b hat die Frage nach 10 s ohne ruhigen Moment (z. B. Menü offen) als Nein beantwortet. Schritt 6: „cannot ask out“ auf beiden. Die Rolle wird genau einmal gegeben, auch beim Wiederholen (sc bleibt true, scroll bleibt 1).
+- Zusatz Fenster zu ohne Knopf: Reset, `mp_lab_ask a 9`, auf b das Fenster mit Escape (und im zweiten Lauf mit einem Klick neben das Fenster) schließen. Erwartet: a zeigt sofort (nicht erst nach 60 s) „{} isn't ready yet.“, b hat kein offenes Fenster und `inq` leer, eine neue Frage ist gleich möglich.
+
+### M2 Antrag mit Ring: Ring genau einmal weg, Rezept wieder gesperrt
+- Schritte: 1. Reset, `mp_lab_bond dating 0` auf a (setzt beide). 2. `tools/mmapi.py a mp_lab_give engagement_ring 2` → 2. Ring in Slot, `mp_lab_marriage` auf a (ring 2). 3. Versuch Geschenk: `tools/mmapi.py a mp_lab_partner_give <slot>` → „cannot give“. 4. `tools/mmapi.py a mp_lab_ask p <slot>`. 5. 3 s, `tools/mmapi.py b mp_lab_popup yes`. 6. 3 s, auf a öffnet der Kalender (`mp_lab_marriage` calendar true); `tools/mmapi.py a mp_lab_cal_pick 7`, dann `tools/mmapi.py a mp_lab_popup yes`. 7. 3 s, `mp_lab_marriage` auf a und b.
+- Erwartet: Schritt 3: „cannot give“ (Ring wird nicht verschenkt). Schritt 6: Kalender zeigt „Select Your Wedding Day“ und die Spiel-Sperrtage; `mp_lab_cal_pick 1` liefert „filtered out“. Schritt 7: beide bond.b "engaged", gleiches wd (heute + 7) und v, ring auf a 1 (genau einer weniger), recipe false, `wedding_date_game` unverändert (nicht gesetzt), beide Toast „Your wedding is on {}.“. Nein von b (Schritt 5): ring bleibt 2, bond bleibt "dating", a zeigt „isn't ready yet“. Kalender mit Escape schließen: ring bleibt 2, bond bleibt "dating", der Antrag geht erneut.
+
+### M3 Datum im Kalender
+- Schritte: wie M2 bis Schritt 6. Dann `tools/mmapi.py a mp_lab_cal_pick N` mit N = 4, 5, 14, 15 und einem Sperrtag (Frühling 14, Fest, Geburtstag des Fragenden, jeweils per `lab.sh cmd a "clock ..."` oder passendem N).
+- Erwartet: 4 und 15 „filtered out“; 5 und 14 „picked“; ein Sperrtag „filtered out“. Der Partnergeburtstag ist nicht gesperrt (ungeprüft, siehe MODLOG). `ARI.proposal_date` bleibt nach jedem Filteraufruf auf dem alten Wert (`tools/mmapi.py a ARI.proposal_date` vorher und nachher gleich).
+
+### M4 Hochzeitstag: beide da, einer fehlt, „Not yet“
+- Schritte: 1. Reset, `tools/mmapi.py a mp_lab_bond engaged 0` (Hochzeitstag heute), auf b zusätzlich nichts. 2. Beide nebeneinander (<= 96 px), 3 s warten (Takt 30 Bilder). Auf beiden: Toast „Today is your wedding day! Meet {}.“, dann Fenster `{} and you. Ready to say "I do"?`. `mp_lab_popup yes` auf a und b. 3. 3 s: `mp_lab_marriage` auf a und b. 4. Reset, wie 1, aber b geht in ein anderes Gebäude (`mp_lab_enter`): kein Fenster. 5. Reset, wie 1, beide da: b `mp_lab_popup no`. 6. 5 s: `mp_lab_marriage` beider. 7. Am selben Tag erneut nebeneinander stehen. 8. Neuer Tag (`lab.sh cmd a "new_day"`), erneut nebeneinander.
+- Erwartet: Schritt 3: beide bond.b "married", gleiches v, Kuss oder Herz bei beiden, Toast „You and {} are married!“. Schritt 4: kein Fenster, bond bleibt "engaged". Schritt 5/6: beide bond "engaged", cool gleich heute, a zeigt „isn't ready yet“. Schritt 7: keine neue Frage (höchstens einmal pro Tag). Schritt 8: die Frage kommt wieder. Läuft das Fenster beim Host ohne Antwort, ist es nach 60 s weg (wed leer, cool heute). Sagt b „Not yet“, während das Fenster beim Host noch offen ist (Schritt 5 ohne dass a vorher antwortet), verschwindet das Fenster beim Host von selbst (`inq` leer). Nach der Ehe am nächsten Morgen, beide wach: Toast „Good morning, {}.“ mit Herz, einmal pro Tag. Im Co-op-Reiter steht bei „Partner“ „Married to {}“ (vorher „Dating {}“, „Engaged to {} (wedding {})“, „Not together“).
+
+### M5 Spielstand der Ehe ohne den Mod laden, ohne Spielfehler
+- Schritte: 1. Nach M4 beide in der Ehe, Tag beenden (Spielstand wird gespeichert). 2. Ordner des Mod-Spielstands ansehen: die Zusatzdatei dieses Spielstands (`mmapi_modsave_file`, Pfad aus dem Spielprotokoll) enthält `bond` mit b "married". 3. Spiel beenden, den Mod abschalten (MOMI-Mod nicht laden) und denselben Spielstand starten. 4. `tools/lab.sh cmd a "npc status juniper"` (oder `mp_lab_npc juniper`), `ARI.wedding_date` lesen, Hochzeitstag abwarten (`clock jump`). 5. Mod wieder an, laden, Rolle wählen.
+- Erwartet: Schritt 3: Spielstand lädt ohne Fehler. Schritt 4: kein Juniper-Status „spouse“ oder „fiance“, `wedding_date` unverändert (nie vom Mod gesetzt), keine Hochzeitsszene. Schritt 5: die Zeile „Partner“ zeigt wieder „Married to {}“ und Zähler v wie vorher; ein Spielstand ohne Datei zeigt „Not together“, auch wenn der vorige Spielstand verheiratet war.
+
+### M6 Gast ist mit einer Figur verlobt oder verheiratet: Antrag gesperrt
+- Schritte: 1. Reset. Auf b eine Figur zur Verlobten machen: Konsolenbefehl dafür ist ungeprüft; sonst `T2R.write("adeline_status", "fiance")` per `tools/mmapi.py b` (Ausdruck) im Labor. 2. `tools/mmapi.py b mp_lab_marriage` (npc_taken true). 3. `tools/mmapi.py a mp_lab_ask a 9`. 4. Auf a Figur-Status prüfen: `tools/mmapi.py a mp_lab_npc adeline`. 5. Reihenfolge umgekehrt (Fragender mit Figur).
+- Erwartet: Schritt 3: a zeigt die Frage, b antwortet automatisch Nein (a: „isn't ready yet“, b: nichts sichtbar), bond bleibt "none". Schritt 5: „cannot ask out“. Der Status der Figur und `ARI.fiance()` ändern sich nie (nichts wird abgebrochen). Dating-Figuren (nicht verlobt) sperren nichts.
+
+### M7 Solo spielen: nichts sichtbar, kein neuer Wert
+- Schritte: 1. `tools/mmapi.py a mp_lab_role off` (oder ohne Rolle laden). 2. Im Co-op-Reiter nachsehen. 3. Spielstand speichern, die Zusatzdatei ansehen. 4. `tools/mmapi.py a mp_lab_marriage` und Ring in der Hand halten, einen Tag spielen.
+- Erwartet: Im Co-op-Reiter keine Zeile „Partner“. Es gibt keine Partner-Gestalt, also weder „Ask Out“ noch „Discuss“. Die Zusatzdatei hat kein `bond`, wenn nie etwas gesetzt wurde (nur role, join_code, host_ip). Kein Toast, keine Rezeptrolle, keine zusätzliche Last (Tick-Kosten `mp_lab_session` perf.tick_us_avg wie vorher).
+
+### M8 Nachlauf und gleichzeitige Fragen
+- Schritte: 1. Reset. Beide gleichzeitig `tools/mmapi.py a mp_lab_ask a 9` & `tools/mmapi.py b mp_lab_ask a 9`. 2. 5 s warten, `mp_lab_marriage` beider. 3. Einer öffnet das Co-op-Menü (Frage kommt, kein ruhiger Moment): 12 s warten.
+- Erwartet: Schritt 2: bond "none" oder "dating" auf beiden gleich (nie verschieden), kein Fenster hängt offen. Schritt 3: die Frage zählt nach 10 s als Nein, der Fragende erhält „isn't ready yet“, nach dem Schließen des Menüs kommt keine spätere Frage mehr. Ein verpasstes Ereignis heilt der Zähler: `mp_lab_bond` nur auf einer Seite per `mp_lab_marriage`-Vergleich nach 5 s gleich (partner.mv gleich bond.v).
+
+## Heirat Welle 2 (Zeremonie, Tagesgeschenk, Bindung an den Partner) – noch nicht im Labor gelaufen
+
+Alle Fälle **noch nicht im Labor gelaufen**. Voraussetzungen wie bei M1 bis M8. Zusätzliche Felder in `mp_lab_marriage`: `show` (Zeremonie: ph, frozen, faded, music, kissed, toasted), `sready`, `retry`, `bonds`, `ready`, `world`, bond.pn, bond.wid, bond.gd (Tag des letzten Geschenks). Zum Setzen des Hochzeitstags: `tools/mmapi.py a mp_lab_bond engaged 0`. Bildschirm prüfen: `tools/lab.sh shot a` und `shot b`.
+
+### M9 Zeremonie auf beiden Bildschirmen
+- Schritte: 1. Reset beider. `mp_lab_bond engaged 0` auf a. Beide nebeneinander. 2. Fenster mit `mp_lab_popup yes` auf a und b beantworten. 3. Sofort alle 2 s `tools/lab.sh shot a` und `shot b` (etwa 10 Bilder), dazu `mp_lab_marriage` auf a und b (Feld show.ph). 4. Nach 15 s noch einmal `mp_lab_marriage` und ein Bild.
+- Erwartet: beide Bildschirme blenden ab (schwarz), der Host steht beim Einblenden neben der Gästin (Abstand etwa 16 px), die Musik wechselt zu „Joined Light“ (Ton im Labor nur per Pegel oder Protokoll prüfbar), danach küssen beide mit Herzen und Teilchen, Toast „You and {} are married!“ genau einmal. show.ph läuft wait, out, in, kiss, tail. Nach etwa 8 s nach dem Kuss: show leer, kein Schwarz, Figur frei beweglich, die Ortsmusik spielt wieder. bond.b "married" auf beiden mit gleichem v.
+- Ungeprüft (hier prüfen): FMOD-Pfad „Music/Events/Joined Light“ außerhalb einer Szene, ob `MUSIC_PLAYER.refresh()` die Ortsmusik zurückgibt, Einfrieren und Freigeben der Figur über `PlayerState.Cutscene`, Versetzen über Wegfinder und Teleport, Kussreichweite des Gasts (48 px).
+
+### M10 Zeremonie bricht sauber ab: Verbindung weg, Solo, Szene
+- Schritte: 1. Wie M9 bis zum Schwarzbild (Schritt 2, 1 s später). Auf b `tools/mmapi.py b mp_lab_role off` (Solo). 2. Reset, wie M9, diesmal `tools/lab.sh` den Prozess von a trennen lassen: Relay-Verbindung von a kappen (`tools/lab.sh cmd a "mmapi mp_lab_role off"`). 3. Reset, wie M9, während der Zeremonie auf a das Spielmenü (Pause) öffnen. 4. Reset, wie M9, während der Zeremonie auf a eine Szene starten (`mp_lab_story` oder Schlafen am Bett).
+- Zusatz (Review): 5. Wie M9, in der Nachspielzeit (nach dem Kuss, Musik läuft noch) durch eine Tür gehen oder `mp_lab_story` starten. 6. Ceremony mit `mmapi` einen Fehler provozieren ist nicht nötig, das Schwarzbild muss auch bei Fehler in einem Schritt enden (Protokoll „ceremony tick failed“).
+- Erwartet Zusatz: Schritt 5: der Übergang der Tür oder Szene läuft mit eigener Überblendung zu Ende (kein Aufblitzen, kein Spiel-Schwarz hängt), die Figur wird von der Zeremonie nicht freigegeben, solange die Szene läuft.
+- Erwartet: in allen Fällen binnen 2 Sekunden auf der betroffenen Seite show leer, Bildschirm nicht schwarz, Figur frei (kein Cutscene-Zustand, `obj_ari.fsm` Default), Musik wieder die des Ortes, kein Dauerton. bond bleibt "married" (die Zeremonie ist nur die Schau, nicht der Stand). Der andere Spieler beendet seine Zeremonie spätestens nach 1,5 s ohne Partner oder nach 25 s, mit Rückgabe von Bild, Figur und Musik. Der Toast „married“ kam genau einmal.
+
+### M11 Tagesgeschenk einmal pro Tag und Spieler
+- Schritte: 1. Beide verheiratet (nach M9 oder `mp_lab_bond married -1` auf a). Beide wach, verbunden. 2. 3 s warten. `mp_lab_marriage` auf a und b (bond.gd gleich dem Tageswert `day`). Inventar und Toast prüfen. 3. 10 s warten, nichts tun: kein zweites Geschenk. 4. Spiel auf a speichern, neu laden, wieder verbinden, 10 s warten. 5. `lab.sh cmd a "new_day"` (beide schlafen), morgen 5 s warten.
+- Erwartet: Schritt 2: jeder erhält genau einen Gegenstand aus dem Becken (rose_tea, jasmine_tea, cup_of_tea, iced_coffee, hot_cocoa, lemonade, mixed_fruit_juice, golden_cookies, big_cookie) und den Toast „{} left something for you.“ (Gegenstand liegt im Inventar oder am Boden, wenn voll). Schritt 3: nichts Neues. Schritt 4: kein zweites Geschenk am selben Tag (bond.gd bleibt), Schritt 5: am neuen Tag je ein neues. Ist der Partner nicht verbunden (Relay getrennt), wird nichts gesendet und bond.gd bleibt alt, bis beide wieder da sind. Dating oder Verlobt: nie ein Tagesgeschenk. Ein `dg`-Geschenk vor der Ehe wird verworfen (kein Toast, kein Gegenstand).
+- Ungeprüft: Ausgewogenheit des Beckens, `LiveItem(...).serialize()` und `try_string_to_item_id` für alle neun Namen (ein unbekannter Name schickt nichts).
+
+### M12 Zeitablauf und „busy“: dieselbe Hochzeit am selben Tag erneut
+- Schritte: 1. Reset, `mp_lab_bond engaged 0`, beide nebeneinander. 2. Fenster auf a: ja. Auf b nichts tun, 60 s warten. 3. `mp_lab_marriage` auf a (retry, cool). 4. 100 s warten (ein Tag im Spiel bleibt gleich). 5. Wie 1 und 2, doch auf b das Co-op-Menü oder Inventar offen halten, wenn die Frage kommt: Antwort „busy“. 6. Menü schließen, 100 s warten.
+- Erwartet: Schritt 3: weder wed noch cool auf „heute“ gesetzt, retry gesetzt (etwa 90 s nach dem Ende). Schritt 4: erneute Frage, Zeremonie startet nach „Ja“ beider. Schritt 5: a zeigt „{} is busy right now.“ (nicht „isn't ready yet“), bond bleibt "engaged", cool nicht heute gesetzt. Schritt 6: neue Frage nach etwa 90 s. Ausdrückliches „Not yet“ (mp_lab_popup no auf b) setzt weiter cool = heute: keine neue Frage am selben Tag, am nächsten Tag ja.
+
+### M13 Bindung an den Partner: falscher Name oder andere Farm wird ignoriert
+- Schritte: 1. Beide verheiratet, speichern, `tools/mmapi.py a mp_lab_marriage` (bond.pn, bond.wid, bonds). 2. Zusatzdatei des Spielstands von a (`mmapi_modsave_file`) sichern, dann den Namen des Partners in `bonds[0].pn` ändern, Spiel neu laden. 3. Wie 2 mit geändertem `wid`. 4. Joinerin verbindet sich mit einem anderen Host-Spielstand (neue Farm), Host-Zeile „Partner“ im Co-op-Reiter ansehen.
+- Erwartet: Schritt 2 und 3: der Eintrag passt nicht zum Partner, die Zeile „Partner“ zeigt „Not together“, es erscheinen weder Gruß noch Tagesgeschenk noch Ask Out-Sperre durch den fremden Stand; der alte Eintrag steht danach unverändert in `bonds` (nicht überschrieben), ein neuer Eintrag für das neue Paar entsteht nur, wenn etwas gesetzt wird. Schritt 4: neuer Spielstand startet bei „Not together“, bond.b "none". Wieder das ursprüngliche Paar: der alte Stand ist wieder da („Married to {}“). Ältere Host-Version ohne mpn und wid (nicht prüfbar im Labor, nur mit alter Datei): kein Abgleich, bond.ready false, keine Fenster.
+
+### M14 Ehe ist dauerhaft, nur der Labor-Reset geht zurück
+- Schritte: 1. Beide verheiratet. 2. Im Co-op-Reiter nach „Divorce“, „Break up“ oder Ähnlichem suchen. 3. `tools/mmapi.py a mp_lab_ask a 9`, `mp_lab_ask p 0`. 4. Reset nur auf a: `mp_lab_bond_reset`, 10 s warten, `mp_lab_marriage` auf a und b. 5. Reset auf b.
+- Erwartet: Schritt 2: kein Eintrag. Schritt 3: „cannot ask out“ und „cannot propose“. Schritt 4: bond.v auf a um 1000000 höher, b zeigt noch "married", a bleibt "none" (der Stand von b gilt wegen niedrigerem v nicht), kein Toast. Schritt 5: beide "none", Gruß und Tagesgeschenk hören auf.
+
+### M15 „Married“-Toast nur einmal, Name großgeschrieben
+- Schritte: 1. Wie M9, `mp_lab_marriage` auf a zu Beginn und nach dem Kuss. 2. Danach `mp_lab_bond married` mit höherem v nur auf b (kein `mpb` an a), 5 s warten (Abgleich über mv). 3. Während der Zeremonie auf a den Spielernamen des Partners leeren (Ersatzname benutzt), Gruß am nächsten Morgen.
+- Erwartet: Schritt 1: Toast „You and {} are married!“ je Seite genau einmal. Schritt 2: kein zweiter Toast auf a (bond.b war schon "married", v wird nur angeglichen). Schritt 3: steht der Ersatzname am Satzanfang, beginnt er groß („Your partner …“); mitten im Satz bleibt er klein („… your partner“).
+
+### M16 Zeremonie während Menüs und Dialogen
+- Schritte: 1. Wie M9, aber auf a das Menü so lange offen lassen, bis die Fenster beantwortet sind (Inventar offen), dann Menü schließen. 2. Menü bis nach 3 s offen halten (länger als 180 Bilder).
+- Erwartet: Schritt 1: die Zeremonie wartet (show.ph "wait"), startet, sobald a frei ist; kein Abblenden mit offenem Menü. Schritt 2: nach 3 s Wartezeit wird die Zeremonie übersprungen: bond bleibt "married", Kuss oder Herz wie in Welle 1 (Rückfall), Toast genau einmal, show leer, kein Schwarzbild.
+
+### M17 Zeremonie und Welt-Abgleich der Joinerin: kein Schwarzbild, keine eingefrorene Figur
+- Schritte: 1. Reset, `mp_lab_bond engaged 0`, beide nebeneinander, b ist Joinerin. 2. Auf b gleich nach dem Beitritt oder dem Aufwachen (`mp_lab_marriage` auf b: world/`resync_wait` noch größer 0 oder Datei `mp_apply_world` im Sitzungsordner), Fenster mit `mp_lab_popup yes` auf a und b beantworten. 3. Wie 2, doch die Welt erst kommen lassen, wenn b schon schwarz ist (show.ph "out" oder "in"; Ankunft der Welt per `touch <Sitzungsordner>/mp_apply_world` mit gültiger `world_snapshot.json` auslösen). 4. Wie 3, dazu auf b `mp_lab_story` oder Schlafen am Bett starten, während die Welt gerade angewendet wird. Bilder: `tools/lab.sh shot b` alle 2 s.
+- Erwartet: Schritt 2: show.ph bleibt "wait" (kein Abblenden), solange die Welt unterwegs ist; die Zeremonie startet erst danach, oder b fällt nach 3 s auf Kuss/Herz zurück (Welle 1), kein Schwarzbild. Schritt 3 und 4: show leer; sobald Reise, Szene und Schlaf vorbei sind, blendet das Bild wieder ein (kein Schwarz hängt, `restore` in `mp_lab_marriage` nur kurz belegt), die Figur ist frei (`obj_ari.fsm` Default), die Reise und die Szene behalten ihre eigene Überblendung (kein Aufblitzen mittendrin). Läuft die Szene lange, bleibt die Figur bis zu deren Ende in der Szene und wird nicht von der Zeremonie freigegeben. Toast „married“ genau einmal, bond "married" auf beiden.
+- Ungeprüft (hier prüfen): ob die sofortige Reise des Welt-Abgleichs (`TAXI.taxi_player`, instant) die Figur `obj_ari` neu anlegt oder den Zustand Cutscene behält; ob `mp_world_apply_pending` (`resync_wait` größer 0) nach dem Beitritt zu lange wartet (Rückfall nach 3 s ist gewollt).
+
+## Einrichtung per Doppelklick und Versionsabgleich (Zweig feat/winsetup, PLAN-NATIVE Punkt 11)
+
+Alle Tests dieses Abschnitts: **noch nicht im Labor gelaufen.** Die Setup-Skripte wurden nur auf Linux mit PowerShell 7.7.0 auf
+Syntax geprüft und in ihren Windows-freien Teilen (Spielordner aus `libraryfolders.vdf`, MOMI-Erfolgszeilen, Prüfsumme)
+trocken gelaufen.
+
+### V1 Gleiche Version: kein Hinweis
+- Schritte: `tools/lab-up.sh` (a = Host, b = Joinerin, verbunden), 30 s warten. `tools/lab.sh log 200` auf a und b ansehen,
+  `lab.sh shot a` und `lab.sh shot b`. Danach `~/.cache/mistria-lab/a/data/FieldsOfMistria/momi_mp/remote.json` (b: dasselbe) prüfen.
+- Erwartet: `remote.json` jedes Spielers enthält beim Partner `"mver":"5.2.0-beta1"` (Feld `mv` ist der Paarstand-Zähler der Hochzeit, nicht die Version). Kein Toast im Bild, im Log keine Zeile
+  „partner runs mod version“.
+
+### V2 Verschiedene Version: ein Hinweis je Seite, Spiel läuft weiter
+- Schritte: `tools/mmapi.py b mp_lab_fake_version 5.0.9` (b sendet jetzt 5.0.9, vergleicht aber mit der echten Konstante). 5 s warten.
+  `lab.sh shot a`, `lab.sh log 50` auf a. Dann 30 s warten, noch einmal `lab.sh shot a`, Logzeilen zählen. Dann
+  `tools/mmapi.py a mp_lab_fake_version 5.1.1`, 5 s warten, `lab.sh shot b` und Log b. Zum Schluss `tools/mmapi.py a mp_lab_where`
+  und `tools/mmapi.py b mp_lab_where` (Spiel reagiert, Uhr läuft).
+- Erwartet: Auf a erscheint genau einmal der Toast „Your co-op mod doesn't match <Name von b>'s. Install the same package on both
+  PCs.“ (in der Toast-Box im Spielstil, nicht abgeschnitten). Log a: genau eine Zeile „partner runs mod version '5.0.9', ours is 5.2.0-beta1“,
+  auch nach 30 s keine zweite. Auf b erscheint der Toast erst nach dem Fälschen auf a (a sendet 5.1.1), Log b: eine Zeile mit '5.1.1'.
+  Vorher (nur b gefälscht) kein Toast auf b, weil a die echte 5.2.0-beta1 sendet. Beide Spieler laufen und handeln weiter (kein Block).
+
+### V3 Zurück auf die echte Version: kein neuer Hinweis, später anderer Wert wieder ein Hinweis
+- Schritte: `tools/mmapi.py b mp_lab_fake_version ""` , 10 s warten, Log a prüfen. Dann `mp_lab_fake_version 5.0.8` auf b, 5 s warten.
+- Erwartet: Beim Zurücksetzen kein Toast. Bei 5.0.8 (anderer Wert) ein zweiter Toast auf a.
+
+### V4 Ältere Version ohne „mv“ (Partner sendet nichts)
+- Schritte: Nur mit einem alten Paket auf einer Seite prüfbar (es sendet kein „mv“). Dann auf der neuen Seite Log und Bild ansehen.
+- Erwartet: ungeprüft. Nach dem Code zählt ein fehlendes „mv“ als Abweichung (leerer Text ≠ „5.2.0-beta1“) und gibt den Toast und die
+  Logzeile „partner runs mod version ''“.
+
+### V5 Hinweis wartet auf das Toast-Fenster
+- Schritte: V2 wiederholen, aber `mp_lab_fake_version` setzen, während auf a ein Vollbildmenü offen ist (Esc, Journal).
+- Erwartet: Der Toast erscheint nach dem Schließen des Menüs (nicht verloren, nicht doppelt). Ob das Toast-Menü beim offenen
+  Journal fehlt, ist ungeprüft; sonst erscheint er sofort, und der Test zeigt nur „kein Absturz“.
+
+### W1 Setup.ps1 Trockenlauf auf Linux (Syntax und Teilfunktionen)
+- Schritte: `~/.cache/pwsh/7.7.0/pwsh -NoProfile -Command '$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile("tools/windows/Setup.ps1",[ref]$t,[ref]$e);$e'` für Setup, Uninstall und Common.
+- Erwartet: keine Fehler. (Am 05.12.2026 bestanden, Linux, PowerShell 7.7.0.)
+
+### W2 Setup auf ihrem Windows-PC (nur dort möglich)
+- Schritte: Paket mit `tools/package.sh upload` bauen. Auf ihrem PC entpacken, Fields of Mistria einmal gestartet und beendet,
+  `Setup.bat` doppelklicken. Danach Spiel starten, Esc > Einstellungen > Co-op.
+- Erwartet: Fenster zeigt 6 Schritte, „Fertig“, bleibt bis zur Taste offen. Backup-Ordner unter
+  `%LOCALAPPDATA%\MistriaMultiplayer\backups\saves-<Datum>` mit den Spielständen. `<Spiel>\mods\Multiplayer` vorhanden.
+  `%LOCALAPPDATA%\MistriaMultiplayer\momi-log.txt` enthält „Guessed Location: <Spielordner>“, „compile gate: OK“ und
+  „1 mod(s) installed“. `MomiMpRelay.exe` läuft ohne Fenster (Task-Manager), Verknüpfung „Mistria Co-op Helper“ im Autostart-Ordner
+  (`shell:startup`). Im Spiel gibt es den Reiter „Co-op“, Status nicht „Co-op helper isn't running“.
+  Ungeprüft (alles nur aus dem Code gelesen): ob die Windows-CLI von MOMI das Spiel selbst findet und ohne Tastenabfrage endet
+  (`Console.ReadKey` bei umgeleiteter Eingabe wirft wie unter Linux), ob der Prozess `FieldsOfMistria` heißt (Spiel-läuft-Prüfung),
+  ob die Zeile „Guessed Location“ unter Windows genauso ausgegeben wird, ob SmartScreen die Datei `MomiMpRelay.exe` trotz
+  `Unblock-File` beim Start prüft, ob ohne Firewall-Regel ihr Router mitspielt.
+- Zweiter Lauf: `Setup.bat` noch einmal doppelklicken. Erwartet: MOMI wird nicht erneut geladen (Prüfsumme passt), Ergebnis gleich,
+  kein zweites Relay, kein zweiter Autostart-Eintrag.
+- Fehlerfall: Spiel laufen lassen, `Setup.bat` doppelklicken. Erwartet: rote Meldung „Fields of Mistria läuft noch“, nichts verändert.
+
+### W3 Uninstall.bat auf ihrem Windows-PC
+- Schritte: nach W2 `Uninstall.bat` doppelklicken, danach Spiel starten.
+- Erwartet: Relay-Prozess weg, Autostart-Verknüpfung weg, `<Spiel>\mods\Multiplayer` weg, Reiter „Co-op“ nicht mehr im Spiel,
+  Spielstände und Ordner `backups` unberührt. Ungeprüft: ob MOMI ohne Mods das Spiel wirklich zurücksetzt (sonst: Steam „Spieldateien überprüfen“).
+
+## Über Steam verbinden (Zweig feat/steam)
+
+Noch nicht im Labor gelaufen. Alles, was Steam selbst betrifft, geht nur mit zwei Steam-Konten auf zwei PCs (siehe
+`docs/STEAM-TEST.md`); das Labor auf einem PC prüft nur, dass der UDP-Weg und das Menü unverändert sind.
+Das Relay des Labors darf nie mit `--steam` laufen (ein zweiter Prozess würde sich bei Steam als das Spiel anmelden).
+
+### S1 UDP-Weg unverändert (noch nicht im Labor gelaufen)
+- Schritte: Labor wie bei A1/B1 hochfahren (Host a, Joiner b, IP und Code, Kästchen „Play over Steam“ aus). Zustände und
+  Weltabbild wie in den Basistests prüfen.
+- Erwartet: Verbindung, Weltabbild und Spielerzustände wie vor dem Zweig; `mp_status.json` von b `connected`; im Relay-Log
+  keine Zeile `[STEAM]`; Relay-Tests `dotnet test` im Ordner `relay` grün.
+
+### S2 Menü: Kästchen „Play over Steam“ (noch nicht im Labor gelaufen)
+- Schritte: auf a im Co-op-Menü Host wählen, dann b Join. In beiden Menüs das Kästchen setzen und lösen; `mp_control.json`
+  jeweils lesen (`steam`); bei gesetztem Kästchen sieht b keine IP-Zeile.
+  Die Labor-Relays starten mit `host` und `join`, nicht mit `auto`: sie lesen das Kästchen nicht und melden sich nie bei Steam.
+  Geprüft wird hier nur die Datei und die Menüzeile.
+- Erwartet: `steam` in `mp_control.json` folgt dem Kästchen (`true`/`false`), `seq` steigt bei jeder Änderung, die IP-Zeile erscheint
+  wieder, wenn das Kästchen gelöst ist; Aussehen wie die übrigen Kästchenzeilen. Ungeprüft: Optik im Spiel (Screenshot machen).
+
+### S3 Meldung ohne Steam (noch nicht im Labor gelaufen)
+- Nur mit ausdrücklichem OK des Nutzers und nie, solange er spielt: braucht ein Relay im Modus `auto` (das Labor startet `host`/`join`),
+  und die zweite Hälfte meldet sich wirklich als Fields of Mistria bei Steam an („spielt“ für alle Freunde).
+- Schritte: Steam auf dem PC beenden. Im Labor b auf Join, Kästchen
+  „Play over Steam“ setzen, Farm wählen; `mp_status.json` von b lesen. Danach Steam starten, aber keinen Freund im Spiel haben, und
+  Farm erneut wählen.
+- Erwartet: Ohne Steam meldet `mp_status.json` nach etwa 10 s `error` mit `detail: steam_off`, das Menü zeigt
+  „Can't reach Steam. Start Steam, then choose your farm again.“. Mit Steam und ohne Freund im Spiel `steam_no_partner`
+  („Can't find your partner on Steam. They need to be your Steam friend, with the game open.“). Das Relay versucht es danach
+  weiter. Ungeprüft: Wortlaut im Spiel und ob der Text in die Zeile passt.
+
+### S4 Echtprobe zwischen zwei PCs (noch nicht gelaufen)
+- Schritte: `docs/STEAM-TEST.md`, erst `steam-probe` (AppID 480), dann mit dem Spiel (AppID 2142790), dann Host/Join über Steam.
+- Erwartet: Probe `RESULT: OK`; Beitritt über Steam lädt die Welt (Zeit notieren, Ziel unter 15 s); das Spiel zeigt auf dem PC mit Relay
+  weiter „spielt Fields of Mistria“, und nach Spielende nicht länger als etwa zwei Minuten.
+  Ungeprüft: alles an Steams Verhalten (siehe Liste in `docs/STEAM-TEST.md`).
+
+
+## P3 Sofort-Sync: Haken statt Takt (Zweig feat/realtime, docs/PLAN-REALTIME.md)
+
+Gilt für Quests, Museum, Welt-Fakten, NPC-Herzen und Geschenke, Heim und Deko, Abgabeboxen, Siegel. Die Spiel-Hooks markieren nur einen Bereich,
+der vorhandene Poll macht Diff, Senden und Abgleich; der Zeittakt (60 Bilder, Fakten 180) bleibt als Netz. **Nichts davon ist im Spiel gelaufen.**
+
+Vorbereitung: Zweig nur im Labor deployen (`tools/deploy.sh`), `tools/lab-up.sh`, `lab.sh cmd a|b "mmapi agent on"`. Zähler auf beiden zurücksetzen:
+`tools/mmapi.py a mp_lab_probe true` und `tools/mmapi.py b mp_lab_probe true`.
+Zeitmessung (Beispiel Gold-frei, Wert W lesen mit der Lesefunktion des jeweiligen Tests): in der Shell
+`t0=$(date +%s%N); <Änderung auf a>; until [ "$(tools/mmapi.py b <Lesefunktion> ...)" = "$W" ]; do :; done; echo $(( ($(date +%s%N)-t0)/1000000 )) ms`.
+Die Schleife über den Debug-Agenten misst nur auf etwa 0,1 bis 0,2 s genau; zählt die Reihenfolge, nicht die letzte Stelle. Jeden Test in beide
+Richtungen (a nach b, b nach a) und je dreimal laufen lassen; Mittel und Höchstwert notieren.
+
+Allgemein erwartet:
+- Zeit bis die andere Seite es zeigt: etwa 0,1 bis 0,2 s im LAN (vorher bis 1 s, Fakten bis 3 s). Mehr als 0,5 s heißt: der Haken hat nicht gefeuert, der Zeittakt hat es gefunden.
+- `mp_lab_probe` auf der ändernden Seite: der Zähler des Hooks steht auf mindestens 1 (`hook_quests`, `hook_museum`, `hook_fact`, `hook_npcs`, `hook_home`, `hook_boxes`, `hook_seals`),
+  `ev_hook_<Bereich>` ist größer 0, und `ev_net_<Bereich>` bleibt 0. Steht die Änderung nur in `ev_net_*`, hat das Netz sie gefunden: Haken fehlt oder wird umgangen, aufschreiben, welcher.
+- `fact_sig_mismatch` bleibt 0 (sonst liefern `T2R.read` und der Scan verschiedene Formen eines Fakts). `npc_hooks` ist true (false: NPC-Poll läuft alle 15 Bilder, das ist der Ersatzweg).
+  `wrapped` meldet quest, t2, decor alle true.
+- Kein zweites Ereignis mit demselben Inhalt auf der empfangenden Seite (kein Echo): `mp_lab_probe` dort zeigt für den Bereich weder `ev_hook_*` noch `ev_net_*` größer 0.
+- Keine neue Zeile `failed` oder `runtime error` in `lab.sh log a|b 300`.
+
+### P3.1 Quest annehmen, Etappe, abschließen
+- Schritte: 1. `lab.sh cmd a "quest start repair_the_bridge"`; Zeit bis `mp_lab_story "" repair_the_bridge "" ""` auf b stage 0 zeigt. 2. `lab.sh cmd a "quest progress repair_the_bridge"`; Zeit bis b die nächste Etappe zeigt.
+  3. Weiter bis zum Abschluss, Belohnungsfenster mit `lab.sh key a e` schließen; Zeit bis b done true zeigt. 4. Dasselbe von b nach a. 5. Einen Brief lesen (`mp_lab_read_letter museum_donation_wanted`), wieder Zeit bis b.
+- Erwartet: etwa 0,1 bis 0,2 s je Schritt; `hook_quests` und `hook_quest_fact` größer 0 (der Fakt `quest_*_in_progress` markiert auch). Gold und Ansehen kommen wie bisher einmal (Gold G+100 nur einmal, siehe Story T1).
+  Prüfen, dass ein Quest aus einem geladenen Spielstand (nicht in dieser Sitzung gestartet) ebenfalls meldet: Spiel auf a speichern, neu laden, Quest weiterführen; `wrapped.quest` bleibt true (neue Instanz, neuer Marker).
+
+### P3.2 Museum: Spende
+- Schritte: `lab.sh cmd a "add_set_items insect spring"`; `mp_lab_museum_basket luna_moth` auf a; `mp_lab_museum_donate` auf a; Zeit bis `mp_lab_museum luna_moth` auf b donated true zeigt. Dann von b nach a.
+- Erwartet: etwa 0,1 bis 0,2 s; `hook_museum` größer 0 (MMAPI `museum.donate_item`) und `hook_museum_fact` größer 0 (Fakt `museum_donated_*`, der Ersatzweg). Ist nur `hook_museum_fact` größer 0, fehlt der MOMI-Seam: aufschreiben. Belohnung des Satzes nur einmal und nur beim Spender, wie Museum T1.
+
+### P3.3 Welt-Fakten
+- Schritte: Einen geteilten Fakt schreiben, z. B. `mp_lab_story`-Szene oder `lab.sh cmd a "..."` , der einen `T2R.write` auslöst (eine Szene sehen: `cutscene_seen_*`; ein Quest-Fakt aus P3.1). Zeit bis `mp_lab_fact <name>` auf b denselben Wert zeigt.
+  Danach einen persönlichen Fakt (`gold`, `held_item`) ändern.
+- Erwartet: geteilter Fakt nach etwa 0,1 bis 0,2 s (vorher bis 3 s), `hook_fact` größer 0, `ev_hook_facts` größer 0. Persönliche Fakten tauchen in keinem Zähler auf und kommen nicht an. Löschen eines Fakts (Wert undefined) kommt als Löschung an.
+  Neuer Tag: viele Fakten auf einmal (mehr als 200 Namen) laufen über den Scan, kein Ruckeln über den Tageswechsel (`mp_lab_session` `job_us` für `facts_fast` unter 5 ms).
+
+### P3.4 NPC-Herzen und Geschenk
+- Schritte: `mp_lab_npc adeline` auf a und b (hp merken). `mp_lab_gift adeline coffee` auf b; Zeit bis `mp_lab_npc adeline` auf a die höhere hp und gift false zeigt. Dann Gespräch: `mp_lab_talk ryis` auf a; Zeit bis b spoken 1 zeigt.
+- Erwartet: etwa 0,1 bis 0,2 s; `hook_npcs` größer 0 (Filter `npc.heart_points` und Ereignis `npc.gift_received`). Ein Gespräch ohne Herzenspunkte (zweites am selben Tag) ändert nur Flags: das findet erst das Netz (bis 1 s), das ist so gewollt.
+  Mit `npc_hooks` false (altes MOMI) alle 15 Bilder (etwa 0,25 s).
+
+### P3.5 Heim und Deko
+- Schritte: Auf a Tapete oder Boden im Haus wechseln; Zeit bis `mp_lab_story`/Heimzustand auf b (Tapete sichtbar, `lab.sh shot b`). Haus aufrüsten, Hof erweitern (`lab.sh cmd a "farm expand"`), Obergeschoss kaufen.
+- Erwartet: Tapete und Boden etwa 0,1 bis 0,2 s (`hook_home`); Hoferweiterung, Hausgröße, Obergeschoss, Fassade über den Skalarvergleich (`hook_home_scalar`), ebenfalls etwa 0,1 bis 0,2 s.
+
+### P3.6 Abgabebox und Siegel (ui.menu_closed)
+- Schritte: Quest mit Abgabebox starten (`quest start repair_the_bridge`, `quest progress ...`), auf a die Box füllen (`mp_lab_box repair_the_bridge ore_stone 60` oder per Hand) und das Menü schließen. Zeit bis `mp_lab_box` auf b gleich zeigt.
+  Siegel: `mp_lab_seal` auf a, Menü schließen, Zeit bis b. Museumskorb: Menü schließen ohne zu spenden.
+- Erwartet: etwa 0,1 bis 0,2 s nach dem Schließen (nicht nach dem Einlegen: Menüs pausieren wie im Solo); `menu_closed_<Art>` im Zähler zeigt die Art des geschlossenen Menüs (Annahme `Storage` für Box, Siegel, Korb:
+  stimmt die Art nicht, den Namen hier eintragen). Offene Menüs lösen nichts aus; das Netz findet eine Box-Änderung spätestens nach 1 s.
+
+### P3.7 Echo, Rolle aus, neues Spiel
+- Schritte: Mit Rolle `off` (Titel, Solo) die Aktionen aus P3.1 bis P3.6 ausführen, danach `mp_lab_probe`; Spiel neu laden (Titel, Spielstand laden), danach `mp_lab_probe` (`wrapped` alle true, `install_*` zählt weiter).
+  Joinerin: `mp_lab_resync` auf b; danach keine zweite Änderung auf a auslösen.
+- Erwartet: Rolle aus: kein `hook_*`-Zähler steigt (die Haken tun nichts). Nach Neuladen sind die neuen Objekte wieder umhüllt. Nach dem Resync gibt es keinen Strom von Ereignissen von b zurück an a (`ev_*` auf b bleibt nach dem Anwenden 0).
+
+### P3.8 Relay reagiert sofort (Punkt 5)
+- Schritte: `lab.sh log a 300 | grep "File watcher"` (soll leer sein; sonst läuft das Relay im 50-ms-Takt). Last: eine Figur laufen lassen und die Zeit bis zur Anzeige beim Partner mit P3.1 vergleichen.
+  Relay-CPU: `top -p <Relay-PID>` mit und ohne laufendes Spiel (nur das Labor-Relay, nie das Dienst-Relay). Bei `out.json` im synchronisierten Ordner oder Netzlaufwerk (Windows-Probe) dieselbe Messung.
+- Erwartet: etwa 25 ms kürzer als vorher für alles (auch Figuren, Items, Gold); Relay-CPU nicht höher als vorher. Auf Windows ungeprüft: ob `FileSystemWatcher` jeden Schreibvorgang meldet (sonst greift der Takt von 100 ms, also bis 50 ms schlechter als vorher im Mittel).
+
+
+## P4 Alles sofort (Zweig feat/realtime2, Basis release/5.2-beta2)
+
+Erweitert P3 um Tiere, Truhen in anderen Räumen, Tische und Regale, Heirat, nativ geschriebene Fakten und das Relay (Flush, einfache Sendung des Joiners). **Nichts davon ist im Spiel gelaufen.**
+Vorbereitung und Zeitmessung wie bei P3 (Schleife über den Debug-Agenten, etwa 0,1 bis 0,2 s genau, beide Richtungen, je dreimal, Mittel und Höchstwert notieren).
+Erwartet für jeden Bereich: Zeit bis die andere Seite die Änderung zeigt höchstens etwa 0,15 s im LAN; `mp_lab_probe` auf der ändernden Seite zeigt den Zähler des Hooks (`hook_animals`, `hook_store`, `hook_subs`, `hook_fscan_start`) größer 0,
+`ev_hook_<Bereich>` größer 0 und `ev_net_<Bereich>` bleibt 0. Steht die Änderung nur in `ev_net_*`, hat das Netz sie gefunden: Hook fehlt oder wird umgangen, aufschreiben, welcher.
+Kein zweites Ereignis auf der empfangenden Seite (kein Echo). Keine neue Zeile `failed` oder `runtime error` in `lab.sh log a|b 300`. `mp_lab_probe` `stables`: `wrapped` gleich `total`.
+
+### P4.1 Tiere: Kauf, Verkauf, Umzug, Pflege
+- Schritte: `mp_lab_stable_build` und `mp_lab_animal_buy` auf a (Stallschlüssel aus `mp_lab_animals`); Zeit bis `mp_lab_animals` auf b das Tier zeigt. Dann `mp_lab_animal_do <idx> daycare`/`sell` und Umzug zwischen zwei Ställen im Spiel (Menü Animal), Namen oder Aussehen im Menü Animal ändern. Danach von b nach a.
+- Erwartet: etwa 0,1 bis 0,2 s ab dem Hook (`install_stable` im Zähler nach dem ersten Poll, `hook_animals` bei Kauf, Verkauf, Umzug). Namen und Aussehen erscheinen nach dem Schließen des Menüs. Ist nur `ev_net_animals` gesetzt (Adoptionsmenü, Umzug), greift die Umhüllung von `register` nicht, `menu_closed_Adoption` muss dann den Hook liefern: aufschreiben, was fehlt.
+  Neu gebauter Stall: vor dem ersten Tier bis zu 1 s ohne Umhüllung (der Poll holt sie nach), danach `stables.wrapped` gleich `total`.
+
+### P4.2 Tiere: Füttern, Streicheln, Zuchtleckerli
+- Schritte: Futter in den Trog (`mp_lab_manger_put`) auf a; Tier fressen lassen oder `mp_lab_animal_do <idx> feed`; Zeit bis `mp_lab_animals` auf b den Trog leer zeigt. Zuchtleckerli geben (Gespräch am Tier).
+- Erwartet: Trog leeren (Hook `animal.heart_points`, `hook_animals`) etwa 0,1 bis 0,2 s; Futter in den Trog legen **nicht sofort** (Objekt-Interaktion, kein Hook): das Netz, bis etwa 1 s, so gewollt. Leckerli: nach dem Gesprächsende (`dialogue.conversation_finished`, `hook_animals`).
+  Herzen und `has_eaten` kommen gar nicht an (wurden nie synchronisiert).
+
+### P4.3 Truhen in anderen Räumen und Herstellen
+- Schritte: Truhe in einem anderen Raum füllen (`mp_lab_chest_set`), beide in einem dritten Raum; am Werkstück auf a herstellen, dessen Zutaten aus dieser Truhe kommen; Zeit bis `mp_lab_chest_get` der Truhe auf b gleich zeigt. Mit dem Menü offen und nach dem Schließen messen.
+- Erwartet: etwa 0,1 bis 0,2 s ab dem Zahlen der Zutaten (`hook_store` größer 0, Ereignisse `cslot`). Vorher bis 0,5 s plus Scheibe. `scan_storage` in `mp_lab_session` `job_us` im Tick des Hooks darf einmal über 2 ms liegen (voller Diff), im Mittel nicht.
+
+### P4.4 Tische und Regale
+- Schritte: Ding auf einen Tisch oder ein Regal legen (Item benutzen) auf a; Zeit bis `mp_lab_table` auf b gleich zeigt. Ding wieder abnehmen (Interaktion).
+- Erwartet: Auflegen etwa 0,1 bis 0,2 s (`hook_subs` aus `items.use_guard`); Abnehmen ebenfalls, wenn `object.interact` den Vorgang durchläuft (ungeprüft); sonst findet es das 15-Bilder-Netz (bis etwa 0,25 s): in diesem Fall aufschreiben.
+
+### P4.5 Heirat: Antwort, Kalender
+- Schritte: M1/M2 (Ask Out, Antrag), auf der Antwortseite „Ja“; Zeit bis auf der Fragenden der Kalender aufgeht (Antrag „p“) beziehungsweise bis die Zeremonie startet.
+- Erwartet: Kalender gleich im Tick nach dem Eintreffen der Antwort (vorher bis 0,5 s); alles andere wie in M1 bis M12, kein Doppelstart, „busy“ und „Not yet“ unverändert.
+
+### P4.6 Nativ geschriebene Fakten
+- Schritte: Gespräch mit einer Figur, dessen Ende einen Fakt schreibt (zum Beispiel ein einmaliges Gespräch), auf a; Zeit bis `mp_lab_fact <name>` auf b denselben Wert zeigt.
+- Erwartet: `hook_fscan_start` größer 0, Fakt nach höchstens etwa 1 s (Scheibe von 60 Bildern), vorher bis 3 s. Nur teilweise sofort, das ist so gewollt; in `job_us` bleibt `fact_read` ein Aufruf pro Gesprächsende (kein Dauerlauf).
+
+### P4.7 Relay: Flush, einfache Sendung, Empfang
+- Schritte: Relay-Logs beider Seiten (`lab.sh log a|b 300`); ein Spiel starten, eine Figur laufen lassen; auf dem Joiner die gesendeten Zustände zählen (mit `strace -c -e trace=sendto -p <Relay-PID>` oder Relay-Log), Zahl der Sendungen je Sekunde gegen die Zahl der Änderungen von `out.json` (Ticks je Sekunde: 60 geteilt durch Intervall).
+- Erwartet: Sendungen des Joiners gleich Ticks je Sekunde (nicht doppelt). Zeit bis zur Anzeige beim Partner (P4.1 bis P4.6) etwa 10 bis 25 ms kürzer als auf beta2 im selben Aufbau. Relay-CPU auf Linux nicht höher als beta2 (`top -p <PID>`, nur das Labor-Relay); auf Windows ungeprüft, ob `TriggerUpdate` bei Schnappschuss-Stücken die CPU merklich hebt.
+
+### P4.8 Echo, Rolle aus, neues Spiel
+- Schritte: wie P3.7 mit allen Aktionen aus P4.1 bis P4.6; Rolle `off`: danach `mp_lab_probe`. Joinerin: `mp_lab_resync`, danach keine Änderung auf a.
+- Erwartet: Rolle aus: keine Zähler `hook_*` steigen, die Umhüllungen von `Stable` tun nichts. Nach dem Resync keine Rückflut von b nach a; die Zeichen (`dirty`) sind geleert (nach dem Resync läuft höchstens ein Poll je Bereich). Nach Neuladen des Spiels sind die neuen Ställe wieder umhüllt (`stables`).
+
+### P4.9 Partner-Takt 1, 2, 3 (Glätte und Kosten) – das Labor entscheidet
+- Schritte: a und b verbunden, beide auf der Farm. Für `n` in 1, 2, 3 auf b `mmapi.py b mp_lab_interval <n>` und auf a (beide Seiten gleich), kurz warten (5 s). Auf a `mmapi.py a mp_lab_ghost_rec true`, auf b eine feste Strecke laufen lassen (zum Beispiel 20 s hin und her mit `lab.sh key b ...` oder von Hand, jedes Mal dieselbe Strecke), dann `mmapi.py a mp_lab_ghost_rec false`; gleichzeitig `mmapi.py a mp_lab_session` vor und nach (setzt die Zähler zurück) für `perf.tick_us_avg`, `perf.tick_us_max`, `perf.job_us`.
+  Danach dasselbe mit Läufer a und Aufzeichnung auf b. Zum Schluss `mp_lab_interval 3` auf beiden zurücksetzen (die Zahl steht in der Konfiguration).
+- Erwartet und zu entscheiden: Je Intervall `step_cv` (Gleichmäßigkeit, kleiner ist besser), `hold_max_frames` (längster Stillstand der Figur beim Laufen), `step_max`, `frame_ms_max` und `perf.tick_us_avg/max`. Ein kleineres Intervall wird nur zum Standard, wenn `step_cv` und `hold_max_frames` deutlich besser sind
+  (zum Beispiel `hold_max_frames` von 1 auf 0 oder `step_cv` um ein Drittel kleiner) und `tick_us_max` unter etwa 5 ms bleibt, `frame_ms_max` nicht höher als bei 3 und die Relay-CPU nicht merklich steigt. Die Zahlen unter MODLOG eintragen, `time_source_*` im Spiel ungeprüft (meldet `recording: false` und einen Fehler, wenn nicht).
+
+
+## Truhen überall (Zweig feat/chests-anywhere, docs/PLAN-CHESTS-ANYWHERE.md)
+
+Alle Tests: noch nicht im Labor gelaufen. Voraussetzung: `tools/lab-up.sh` (a = Host, b = Joinerin, verbunden), MMAPI-Agent an, `furniture.place_guard`
+im Paket (Manifest `requires_hooks`). Eine Truhe legt man auf zwei Arten: `lab.sh cmd <a|b> "grid write basic_wood_chest_light south"` (gleicher Weg
+über `write_furniture_to_location`, also derselbe Wächter) oder echt per Taste: Truhe in die Leiste, `mmapi.py <a|b> mp_lab_use <slot> <dx> <dy>`.
+`mp_lab_where` zeigt Ort und Zelle, `mp_lab_find_chest <r>` die nächste Truhe, `mp_lab_info <loc> <cx> <cy>` den Zellinhalt.
+
+### CA1 Start: Truhen erkannt, Orte ergänzt, Farm unverändert (noch nicht im Labor gelaufen)
+- Schritte: Spiel starten, `lab.sh log a 200`, nach `chests anywhere` suchen. Danach auf der Farm: Truhe in die Leiste, Vorschau über einer Zelle, die
+  die Farm sonst ablehnt (Weg, Wand, Fels), dann über freiem Gras; platzieren auf Gras.
+- Erwartet: eine Zeile `[MOMI-MP] chests anywhere: C chests, N extra locations` (C etwa 53 von 62 Truhen mit `belongs_to_ari`: ohne Versandkiste, Abgabekiste, Stall-, Drachen-, Mimic-,
+  Festtruhe, Kühlschränke und Eiskisten; N = gespeicherte Orte außer Dungeon, Geschichtsorten (Siegel, Priesterinnen-Räume, Geheimorte) und den schon erlaubten; ohne Mod-Fehler). Zahlen notieren. Farm: Platzieren auf Gras geht, auf Wegen, Wänden und Felsen nicht (Vorschau ist grün, beim Klick Veto mit Toast „Can't put a chest here.“; Cursor-Vorschau gleich wie in neuen Orten). Truhe steht auf Gras.
+
+### CA2 Truhe beim Zimmermann (Haydens Farm) und in der Stadt setzen (noch nicht im Labor gelaufen)
+- Schritte: a: `lab.sh cmd a "goto haydens_farm"` (zu Fuß, falls `goto` den Namen nicht kennt), freie Wiese ohne Baum und Haus. `grid write basic_wood_chest_light south`
+  oder Truhe aus der Leiste. `mp_lab_find_chest 5` → `{cx,cy}`, `mp_lab_chest_set <cx> <cy> 0 turnip 5`, `mp_lab_chest_get <cx> <cy>`. Truhe öffnen (`e`), Gegenstand einlegen und herausnehmen.
+  Dasselbe in der Stadt (`goto town`) auf freiem Platz.
+- Erwartet: Truhe steht, lässt sich öffnen, Inhalt bleibt. Truhe aus der Leiste ist weg (je ein Stück). Danach zum Tagesende schlafen, am Morgen im selben Ort: Truhe samt Inhalt noch da.
+
+### CA3 Hindernis: Baum, Hauswand, Felsen, Wasser (noch nicht im Labor gelaufen)
+- Schritte: `goto town`. Truhe aus der Leiste, `mp_lab_count basic_wood_chest_light` merken. Platzieren (`mp_lab_use <slot> <dx> <dy>`) mit der Truhe (4x2 Zellen) über (1) einem Baum
+  oder Stamm, (2) einer Hauswand, (3) einer halb auf Hindernis, halb frei liegenden Fläche, (4) Wasser. Jeweils 3 s warten.
+- Erwartet: keine Truhe entsteht; der Toast „Can't put a chest here.“ erscheint höchstens einmal je 1,5 s; Anzahl der Truhen in der Leiste bleibt gleich (Veto verbraucht nichts);
+  `mp_lab_info <loc> <cx> <cy>` über den Zellen zeigt keine Truhe. Fällt das Veto aus (Truhe steht auf Hindernis): Fehler, bitte Zellkoordinaten und Ort notieren.
+
+### CA4 Türzone (noch nicht im Labor gelaufen)
+- Schritte: `goto town`, neben der Tür eines Hauses (z. B. Hayden oder Ladentür) und neben einem Ortswechsel-Streifen (Kartenrand). Truhe so legen, dass ihr Rand 1, 2, 3 und 4 Zellen von der Tür
+  oder der Übergangszone entfernt ist (`mp_lab_use` mit wachsendem `dx`).
+- Erwartet: bis 3 Zellen Abstand Veto mit Toast, ab 4 Zellen Platzierung. Die Tür bleibt erreichbar, der Weg zum Ortswechsel auch. Offen: ob die Zone genügt, wenn ein Gespräch (NPC)
+  seinen Zielpunkt dahinter hat.
+
+### CA5 Alles Vorhandene bleibt wie vorher: Haus, Gewächshaus, Museum, Farm-Ablehnung (noch nicht im Labor gelaufen)
+- Schritte: Truhe im eigenen Haus (`player_home`) auf Boden und auf Teppich, im Gewächshaus, im Mini-Museum: platzieren wie gewohnt. Auf der Farm auf Wegen und nicht begehbaren Zellen versuchen.
+  Danach von dort in einen neuen Ort (Stadt) und zurück.
+- Erwartet: gleiche Zellen werden abgelehnt wie ohne Mod (Farm, Haus: Regel „Placeable“, jetzt durch den Wächter; dort darf der Toast erscheinen). Wichtig: Truhe in der Stadt setzen, speichern, Spiel neu laden
+  (Start auf der Farm): Truhe und Inhalt in der Stadt noch da (sonst greift die Regel beim Laden und wirft sie weg).
+
+### CA6 NPC-Häuser nehmen Truhen, Dungeon und Ruinen nicht (noch nicht im Labor gelaufen)
+- Schritte: In ein NPC-Haus (Allgemeinladen, Haydens Haus, Gasthaus) gehen, Truhe aus der Leiste, Vorschau und Platzieren. Dann im Dungeon und in `abandoned_mines` versuchen.
+- Erwartet: Im Haus geht es (Wächter wie in neuen Orten: Kollision, Tür mit 3 Zellen Rand, sonst Toast); Dungeon und `abandoned_*`: Platzieren geht nicht (Spielregel „Ort nicht erlaubt“), kein Toast. Weiter bei CA13.
+
+### CA7 Abgleich: a setzt in der Stadt, b ist woanders und kommt später (noch nicht im Labor gelaufen)
+- Schritte: a: `goto town`, Truhe setzen, `mp_lab_chest_set <cx> <cy> 0 turnip 5`. b auf der Farm lassen; nach 5 s `mp_lab_where` auf beiden. Dann b: `goto town`, `mp_lab_find_chest 40`,
+  `mp_lab_chest_get <cx> <cy>`. Danach b legt in der Stadt eine zweite Truhe, a prüft aus der Farm (zu a gehen wechselt Ort) und füllt einen Platz auf b's Truhe. b prüft.
+- Erwartet: Truhe samt Inhalt erscheint bei b in der Stadt, auch wenn b beim Setzen in einem anderen Ort war; Inhaltsänderungen laufen in beide Richtungen (Einlagerungsabgleich `mp_scan_storage`);
+  im Log von b `fspawn` ohne `fspawn failed`. Auf dem Weg zurück wird nichts doppelt angelegt.
+
+### CA8 Beide setzen gleichzeitig auf dieselbe Zelle (noch nicht im Labor gelaufen)
+- Schritte: a und b beide in der Stadt, beide legen im selben Moment eine Truhe auf dieselbe Zelle (zwei `lab.sh cmd`-Aufrufe unmittelbar nacheinander).
+- Erwartet: genau eine Truhe bleibt (die zweite wird vom Spiel wegen belegter Zelle abgelehnt: `fspawn` gibt `false`), kein Spielfehler, keine Doppelzahlung; gleicher Zustand bei beiden.
+
+### CA9 Nächte, Speichern, Neustart (noch nicht im Labor gelaufen)
+- Schritte: Truhen in Stadt, Östliche Straße (`eastern_road`) und Haydens Farm, gefüllt. Beide schlafen (je zwei Nächte). Speichern, Spiel beenden, `lab.sh continue a`, `lab.sh continue b`.
+- Erwartet: alle Truhen samt Inhalt da (Orte mit `reset_every_night` setzen nur Prioritätsobjekte neu); kein Gegenstand auf der Truhe oder in ihr; Log ohne Fehler beim Laden.
+  Ungeprüft: ob ein Prioritätsobjekt (Baum, Fels) in der Truhe-Zelle neu erscheint, wenn ihr dort eine Truhe gelegt habt.
+
+### CA10 Solo spielt dasselbe (noch nicht im Labor gelaufen)
+- Schritte: Rolle `off` (`lab.sh role a off`, kein Relay). CA1, CA2, CA3, CA4 mit a allein.
+- Erwartet: gleiche Ergebnisse, keine Meldung zu Verbindung oder Partner, Toast „Can't put a chest here.“ erscheint auch im Solo. `mp_lab_where` ohne Fehler.
+
+### CA11 Kochen und Bauen zahlen aus Truhen in jedem Ort (noch nicht im Labor gelaufen)
+- Schritte: Truhe in der Stadt mit 5 Rüben füllen, Rezept mit Rüben am Herd im eigenen Haus kochen (Rüben nicht in der Tasche).
+- Erwartet: Das Spiel zieht aus Truhen aller Orte (Recipe.gml:282-295); das war schon so, nur mit weniger Truhen. Prüfen und im MODLOG festhalten, ob das fühlbar zu viel ist.
+  Kein Fehler, kein doppeltes Abziehen bei b (der Abgleich zahlt einmal).
+
+### CA12 Allgemeinladen und Gasthaus wie die Dorfhäuser (noch nicht im Labor gelaufen)
+- Schritte: Allgemeinladen betreten, Truhe setzen und füllen, hinausgehen, Tagesende, Speichern, `lab.sh continue a`, den Laden betreten. Dann dasselbe als b (Beitritt) und im Gasthaus.
+- Erwartet: wie CA13 bis CA15. Im Dungeon und in `abandoned_mines`/`abandoned_pit` bleibt Platzieren ausgeschlossen. Ungeprüft: ob NPC-Zielpunkte oder Wege im Haus durch Truhen blockiert werden
+  (Gespräche, Wege durch Türen, Festival-Umbauten).
+
+### CA13 Truhe im Haus des Schreiners bleibt stehen (Dorfhäuser, noch nicht im Labor gelaufen)
+Ablauf mit a allein (Solo, `lab.sh role a off`), Ort `landens_house_f1`, dann `landens_house_f2`. Zustand jeweils mit `mmapi.py a mp_lab_ichests` (`rooms` = stehende Truhen, `pending` = noch nicht eingesetzt,
+`keep` = nicht eingesetzt, `saved` = Stand der letzten Speicherung).
+- Schritte: `goto landens_house_f1`, Truhe setzen (Abstand zur Tür mindestens 4 Zellen), `mp_lab_find_chest 6`, `mp_lab_chest_set <cx> <cy> 0 turnip 5`. Hinausgehen, wieder hinein, `mp_lab_chest_get`.
+- Erwartet: Truhe und Inhalt da, `rooms` = 1, `saved` leer (noch nicht gespeichert). Im Haus sieht man die Truhe, Rechtsklick öffnet sie.
+- Danach `landens_house_f2` genauso; beide Stockwerke getrennt zählen.
+
+### CA14 Speichern und Neuladen (noch nicht im Labor gelaufen)
+- Schritte: Nach CA13 speichern (Bett oder Menü), `mp_lab_ichests` (`saved` hat beide Häuser), Spielstand neu laden (nicht Spiel beenden), `mp_lab_ichests` sofort, dann das Haus betreten.
+- Erwartet: Nach dem Laden `pending` mit den Häusern, spätestens beim ersten Bild im Spiel `rooms` mit den Truhen (die Orte außerhalb werden sofort eingesetzt, das Haus, in dem man steht, nach dem Raumstart).
+  Truhe sichtbar, Inhalt gleich, die Truhe ist einmal da (kein Doppel auf derselben Zelle, `rooms` = 1). Stand man im Haus beim Laden: Truhe sofort sichtbar und benutzbar.
+- Ungeprüft, hier prüfen: ob `save.game_loaded` vor oder nach dem Aufbau der Gitter läuft (egal für das Ergebnis, aber im Log `[MOMI-MP]` nach „interior chest not restored“ suchen: darf nicht stehen).
+
+### CA15 Tageswechsel und Spielneustart (noch nicht im Labor gelaufen)
+- Schritte: Truhe mit Inhalt im Haus, schlafen (zwei Nächte), Haus betreten. Dann speichern, Spiel beenden, `lab.sh continue a`, Haus betreten.
+- Erwartet: Truhe und Inhalt nach jeder Nacht da, und nach dem Neustart noch. `saved` ändert sich nur beim Speichern, nicht zwischen den Speicherungen. Mit zwei Speicherständen derselben Farm (alter Stand laden):
+  die Truhen des Sidecars gelten für beide Stände, es entsteht kein Doppel (die Zelle ist schon belegt, wenn die Truhe schon stand).
+
+### CA16 Der Spieler lädt den Stand, in dem er beim Laden im Haus steht (noch nicht im Labor gelaufen)
+- Schritte: Im Haus des Schreiners speichern (Spielstand mit Truhe im selben Raum), Spiel neu starten, Fortsetzen.
+- Erwartet: Spieler startet im Haus, Truhe nach höchstens einem Bild da, mit Bild (Renderer) und Inhalt; keine unsichtbare Truhe, die man nicht öffnen kann; Platzieren daneben geht.
+
+### CA17 Partner sieht und benutzt die Truhe (noch nicht im Labor gelaufen)
+- Schritte: a Host, b Beitretende, beide auf der Farm. a: `goto landens_house_f1`, Truhe setzen, füllen (`mp_lab_chest_set`). b: `goto landens_house_f1`, `mp_lab_find_chest 6`, `mp_lab_chest_get`.
+  b ändert Platz 1, a liest. Danach b in einem anderen Ort, a ändert Platz 2, b kommt zurück und liest.
+- Erwartet: b sieht die Truhe samt Inhalt, beide Änderungen bleiben (Platz 1 und 2). Auch wenn b erst nach a das Haus betritt oder gar nicht dort ist, wenn a die Truhe setzt (Eintritt später: Truhe da).
+
+### CA18 Beitretende setzt eine Truhe, der Host speichert sie (noch nicht im Labor gelaufen)
+- Schritte: b im Haus des Schreiners (a woanders), Truhe setzen, füllen. a: `goto landens_house_f1`, `mp_lab_ichests`. a speichert, Spiel beenden, `lab.sh continue a` (Host wie vorher), Haus betreten.
+- Erwartet: Truhe bei a da (über `fspawn` mit `loc`), nach dem Neustart noch. `mp_lab_ichests` bei a zeigt sie in `saved`. Entfernt b die Truhe (Abbauen), verschwindet sie bei a ohne Gegenstandsverlust (Inhalt in b's Tasche).
+
+### CA19 Welt-Abbild trägt die Häuser (noch nicht im Labor gelaufen)
+- Schritte: a mit einer Truhe samt Inhalt in `landens_house_f1` und einer in `haydens_house`. b startet mit einem anderen Spielstand (ohne diese Truhen, mit eigener Truhe im Schreinerhaus) und tritt bei.
+- Erwartet: Nach dem Abbild hat b dieselben zwei Truhen wie a und seine eigene im Haus ist weg (der Host gilt, wie bei den gespeicherten Orten). `mp_lab_ichests` bei b: `rooms` gleich bei a. b speichert und lädt: die Truhen bleiben.
+  Ist die Welt von a ohne Haustruhen (Schlüssel `ichests` leer), werden die von b entfernt, ihr Inhalt geht mit der Welt von a verloren (so gewollt, wie Felder und Truhen der Farm).
+
+### CA20 Spielstand ohne den Mod laden, danach mit dem Mod (noch nicht im Labor gelaufen)
+- Schritte: Stand mit Haustruhen speichern. Spiel ohne Mod (oder Mod ausgeschaltet) starten, Stand laden, in den Häusern nachsehen, einen Tag schlafen, speichern. Dann wieder mit Mod laden.
+- Erwartet: Ohne Mod keine Truhen in den Häusern, keine Fehler beim Laden. Die Datei `saves/<id>.json` im Mod-Ordner ist unverändert. Mit Mod sind die Truhen samt Inhalt wieder da.
+  Hinweis: der Inhalt entspricht dem Stand der letzten Speicherung mit Mod. Was ohne Mod in der Zwischenzeit passiert (Truhe war ja nicht da), ändert nichts.
+
+### CA21 Rollenwechsel schreibt keinen neueren Stand (noch nicht im Labor gelaufen)
+- Schritte: Truhe in `landens_house_f1` setzen und füllen, NICHT speichern. Rolle wechseln (Solo, Host, neuer Code), Spiel beenden ohne zu speichern, `lab.sh continue a`.
+- Erwartet: die Truhe ist weg (Stand der letzten Speicherung; die Datei eilt dem Spielstand nie voraus, sonst käme sie bei einem älteren Stand doppelt zurück). Danach dasselbe mit Speichern: Truhe da.
+
+### CA22 Eingeschränkte Fälle (noch nicht im Labor gelaufen)
+- Truhe auf einem belegten Platz (Möbel am Zielort geändert): der Eintrag bleibt als `keep` stehen und wird mit der nächsten Speicherung wieder geschrieben (nicht verloren).
+- Truhe im Dungeon oder in `abandoned_mines` setzen: nicht möglich. Sidecar ohne Schlüssel `ichests` (alter Stand): keine Truhen, keine Fehler.
+- Viele Truhen (je Haus drei, zehn Häuser): Speichern bleibt unmerklich (kein Ruckeln; die Suche läuft nur beim Speichern über die Haus-Gitter).
+
+## Anzeige „Partner verbunden“ im HUD (Zweig feat/indicator) – noch nicht im Labor gelaufen
+
+Was neu ist: ein kleiner Punkt mit Text unter dem Gold-Feld (rechts oben), `MpPresence.gml` `mp_indicator_*`, Kästchen „Show partner status“ im Co-op-Reiter.
+Grün + Name der Partnerin: verbunden. Bernstein + „Reconnecting...“: Verbindung weg. Grau + „Waiting for partner“: Host ohne Gast. Grau + „Looking for the farm...“: Gast noch nicht verbunden.
+Vorbereitung: nur im Labor (`tools/lab-up.sh`, a = Host, b = Gast). Screenshots mit `tools/lab.sh shot a|b <Datei>`; zu jedem Test beide Seiten, wo nichts anderes steht.
+
+### CI1 Farbe und Text in allen vier Zuständen
+- Schritte: a: `lab.sh role a host`, Welt laden, `lab.sh shot a ci1-a-wait.png` (Gast noch nicht da). b: `lab.sh role b join`, Welt laden; sofort `lab.sh shot b ci1-b-look.png`, dann nach der Verbindung beide Seiten `ci1-a-up.png`, `ci1-b-up.png`.
+  Danach b: Relay der Partnerin beenden (`lab.sh relay b` stoppen, nur das Labor-Relay) und a und b nach 3 s fotografieren (`ci1-a-lost.png`, `ci1-b-lost.png`); Relay wieder starten, nach der Verbindung `ci1-a-back.png`.
+- Erwartet: a vor dem Beitritt grau „Waiting for partner“; b beim Suchen grau „Looking for the farm...“; verbunden auf beiden grüner Punkt und der Name der anderen Figur (nicht „Partner“, sobald der Name da ist; vorher „Partner“);
+  nach dem Abbruch (etwa 1,5 s plus Relay-Takt) auf der Seite, die den Abbruch sieht, bernsteinfarbener Punkt und „Reconnecting...“; nach dem Wiederverbinden wieder grün (zusammen mit dem Toast „Back with ...“).
+  Das Feld sitzt rechtsbündig unter dem Gold-Feld, der Punkt ist rund (kein Quadrat), Text und Rahmen wie das Namensschild, nichts überlappt Gold, Essenz oder die Taschen-Symbole unten.
+
+### CI2 Wann es verschwindet
+- Schritte: Verbunden (grün) und jeweils `lab.sh shot` im Zustand: Journal öffnen (Tab) und schließen; Karte; Einstellungen; ein Menü mit `hides_hud` (Truhe, Laden); Schlafen bis zum Tagesende-Bild und weiter in den neuen Tag; eine Szene `mp_lab_story`/Zwischensequenz;
+  Ortswechsel mit Überblendung (Haus betreten und verlassen, Mine); Titelbild (Einstellungen, „Back to title“ und Spiel neu laden).
+- Erwartet: Während Menüs, Journal, Tagesende, Zwischensequenz und Überblendung ist das Feld weg und blendet mit dem Gold-Feld wieder ein (nie allein stehen bleibend, nie über dem Menü). Auf dem Titelbild nie sichtbar.
+  Nach dem Ortswechsel und nach dem Neuladen ist das Feld spätestens nach einem Moment wieder da (nicht doppelt: `lab.sh shot` zeigt genau ein Feld). In der Mine (eigene Welt je Spieler) bleibt es sichtbar und grün.
+
+### CI3 Rolle Solo und Kästchen „Show partner status“
+- Schritte: Rolle `off` (Co-op-Reiter, „Farm“ → Solo): kein Feld, auch nicht kurz. Wieder `host`: Feld erscheint. Co-op-Reiter: Zeile „Show partner status“ unter „Play over Steam“ (nur wenn die Rolle nicht Solo ist), Standard angehakt.
+  Abhaken: Feld verschwindet sofort (ohne Neuladen); anhaken: kommt wieder. Spiel beenden und neu starten: Einstellung bleibt (Datei `momi_mp` Konfiguration des Mods: Schlüssel `show_status`). Alte Konfiguration ohne den Schlüssel: Standard angehakt.
+- Erwartet: wie beschrieben; Kästchen sieht aus wie die anderen Kästchen-Zeilen (gleiche Höhe, Beschriftung nicht abgeschnitten); Solo-Spiel ohne Mod-Rolle zeigt nichts und hat keinen neuen Eintrag in `lab.sh log a 100`.
+
+### CI4 Größe, Auflösung, Kosten
+- Schritte: Fenstergröße und Skalierung ändern (Einstellungen: Auflösung, UI-Größe), jeweils `lab.sh shot a`. Langer Partnername (16+ Zeichen, z. B. Name über `mp_lab`-Zustand setzen oder neue Figur) und die längste Zeile „Looking for the farm...“.
+  Kosten: `tick_us` misst nur den Takt-Tick, nicht die Anzeige (sie läuft je Bild außerhalb davon): `tools/mmapi.py a mp_lab_session` vor und nach 2 Minuten nur als Gegenprobe (`tick_us`, `tick_us_max` unverändert), dazu Bilder pro Sekunde mit Feld und mit abgehaktem Kästchen vergleichen (gleiche Szene, 2 Minuten).
+- Erwartet: Feld folgt dem Gold-Feld bei jeder Größe, bleibt in der rechten oberen Ecke, Text nie über den Rahmen (Namen auf 16 Zeichen gekürzt); Bilder pro Sekunde ohne messbaren Unterschied (die Anzeige arbeitet nur bei Änderung, je Bild eine Abfrage). Im Mod-Configs-Menü heißt der Schalter „Show partner status“ (nicht `show_status`).
+  Keine neue Zeile `failed`, `runtime error` oder `invalid node` in `lab.sh log a|b 300`, auch nach mehrfachem Ortswechsel und „Back to title“ (das Feld hängt am HUD und wird mit ihm freigegeben).
+
+## Schlanke Daten (Zweig feat/slimdata, `docs/PLAN-SLIMDATA.md`) – noch nicht im Labor gelaufen
+
+Was neu ist: `out.json` wird nur bei Änderung geschrieben (Herzschlag alle 500 ms), Ereignisse werden vom Partner quittiert (`ea`) und danach entfernt, der Weg ist eine kurze Liste statt Struktur (nur wenn der Partner `sv >= 2` meldet), `remote.json` wird vom Host nur bei geändertem Inhalt neu geschrieben, `read_text_file` je Takt, `json_parse` nur bei geändertem Text. Die Zeile `pf` im Host-Log und `partner_pf` in `mp_lab_session` zeigen die Messwerte.
+Vorbereitung: Labor (`tools/lab-up.sh`, a = Host, b = Gast), beide Seiten auf dieser Fassung. Größe der Datei: `wc -c` auf `momi_mp/out.json` der jeweiligen Instanz; Messwerte: `tools/mmapi.py a mp_lab_session` (`pf`, `partner_pf`).
+
+### SD1 Bytes je Takt vorher und nachher
+- Schritte: zuerst Zweig `release/5.2-beta3` (Paket bauen und einspielen, nur im Labor), a und b verbunden, a läuft 30 s im Kreis, danach 30 s still. Je Phase `pf` (`by` = Bytes je Schreibvorgang, `wr` = Schreibvorgänge/s, `js` und `jp` in µs) notieren. Dann dasselbe mit dieser Fassung.
+- Erwartet: Beta 3 (Vergleichswert): `wr` etwa 20, `by` mehrere KB, wachsend mit der Ereigniszahl. Neu: Laufen etwa 1,2 KB und `wr` etwa 20; still etwa 0,8 KB und `wr` etwa 2; `by` bleibt bei vielen alten Ereignissen klein (kein Wachsen mit der Spieldauer). `js` und `jp` sinken um eine Größenordnung; `pr` (Parse je Sekunde) beim stehenden Partner etwa 2.
+  Beide Werte als Zahlen ins MODLOG übernehmen (Messung auf dem Labor-PC, nicht auf dem Rechner der Partnerin).
+
+### SD2 Ereignisse genau einmal (Relay-Neustart, Wiederverbinden, evsess-Wechsel)
+- Schritte: a und b verbunden. a löst zehn Ereignisse aus (Truhe öffnen, Geschenk, Spende; Rolle b prüfen, dass jedes einmal ankommt). Dann nacheinander: (1) Relay von b beenden und nach 5 s wieder starten, in der Zwischenzeit weitere Ereignisse auf a, auch noch kurz nach dem Wiederverbinden, während die Weltkopie (1,75 MB, das Relay fordert sie bei jedem Verbinden an) unterwegs ist: sie müssen nach der Übernahme der Kopie auf b ankommen (der Host hält sie nach dem Bau einer Kopie 60 s lang, `mp_ev_hold`); (2) b trennen (`lab.sh role b off`) und wieder `join`; (3) Spiel b neu starten (neue `evsess` auf b), a löst weitere Ereignisse aus; (4) Spiel a neu starten (neue `evsess` auf a).
+- Erwartet: jedes Ereignis wirkt auf b genau einmal (kein doppelter Toast, keine doppelte Spende/Truhe), keines fehlt. In `out.json` von a leert sich `evs` nach der Quittung (`ea` von b); bei getrenntem b bleibt es gefüllt (`evs` geht auf `[]` nur, solange gar kein Partner da ist, mit `evm` als Marke). Nach einer neuen `evsess` auf a liest b ab der ersten neuen Nummer, nach einer neuen `evsess` auf b quittiert b mit der neuen Sitzung und a kürzt nicht mit einer alten Quittung.
+
+### SD3 Veralteter Partner wird weiter erkannt
+- Schritte: a und b verbunden, b steht still (nur Herzschlag). Das Spiel von b mit `kill -STOP` auf die Instanz von b anhalten (nur die Labor-Instanz, PID aus `lab.sh status`), 20 s warten, mit `kill -CONT` fortsetzen. Zweiter Durchlauf: Relay von b beenden statt Spiel anhalten.
+- Erwartet: auf a nach etwa 15 s (`MP_PARTNER_STALE_MS`) gilt b als veraltet (Anzeige „Reconnecting...“, Geist erstarrt oder weg, wie in Beta 3); ein stehender, aber lebender b (Herzschlag alle 500 ms) wird nie als veraltet erkannt. Die Figur von b auf a wird bei Stillstand nicht nach 3 s ausgeblendet (Geist-Zeitgrenze 180 Bilder wird vom Herzschlag gehalten).
+
+### SD4 Szenen und Weltübernahme verlieren nichts
+- Schritte: (1) Szene zusammen (`mp_lab_story`, zwei Szenen hintereinander, auch Überspringen) während a läuft und Ereignisse auslöst; (2) b tritt bei, a hält eine Weltkopie bereit (Weltübernahme von b läuft: Bild „waiting for the farm“); während der Übernahme löst a Ereignisse aus (Truhe, Geschenk); (3) Schlafen auf beiden bis zum neuen Tag mit Ereignissen kurz davor.
+- Erwartet: Nach der Übernahme sind alle Ereignisse von a, die nach dem Stand der Weltkopie liegen, auf b angekommen (je genau einmal); in `out.json` von b fehlt `ea` solange die Weltkopie aussteht (`mp_world_apply_pending`), danach ist es wieder da. Szenen laufen auf beiden Seiten gleich ab, nichts bleibt hängen („waiting for partner“ endet). Beim Schlafen kommt der Schlafzustand (`mp_write_sleep_state`) an, b sieht den Schlaf von a.
+
+### SD5 Geist läuft nach Stillstand ohne Sprung und Gleiten
+- Schritte: b steht 5 s still (Herzschlag mit einer Wegprobe), geht dann los; a fotografiert die Figur von b in kurzem Abstand (`lab.sh shot a`) beim Losgehen. Dann b auf der Karte wechseln (Haus betreten) und zurück.
+- Erwartet: Der Geist von b startet mit dem ersten echten Schritt ohne Gleiten aus der alten Stelle und ohne Sprung; kein Rückwärtslaufen, keine „Wegproben“-Lücke (`mp_buf` leer, `mp_play` -1 bei Lücke mit gleicher Position). Beim Ortswechsel kein Aufblitzen am alten Ort.
+
+### SD6 Uhr des Beitretenden
+- Schritte: b tritt bei, während a die Tageszeit weiterlaufen lässt; nach 10 s `mp_lab_session` auf beiden: `clk` vergleichen. Zweimal wiederholen mit längerem Stillstand von a (nur Herzschlag).
+- Erwartet: Die Uhr von b liegt nach dem Beitritt beim Wert von a (Abweichung wenige Sekunden, wie in Beta 3), sie wird nur bei neuem Text nachgezogen und hängt nie an einem alten `clk` aus dem Zwischenspeicher.
+
+### SD7 Gemischte Fassungen (Beta 3 und diese)
+- Schritte: a mit dieser Fassung, b mit Beta 3 (und umgekehrt), beide verbunden, 2 Minuten spielen mit Ereignissen.
+- Erwartet: keine Fehlermeldung (`failed`, `runtime error`) in `lab.sh log a|b 300`. Die neue Fassung schreibt für den Beta-3-Partner den Weg als Struktur (`sv` fehlt dort), liest beide Formen; Ereignisse kommen auch ohne Quittung an (Beta 3 quittiert nie, die Liste wächst bis zur Grenze 320, danach fallen die ältesten heraus wie bisher). Die Version-Warnung (`version_mismatch`) erscheint nur, wenn die Fassungen sich wirklich unterscheiden.
+
+### SD8 Relay schreibt `remote.json` nur bei Änderung
+- Schritte: a ist Host, b verbunden und still. Änderungszeit von `remote.json` auf a zweimal im Abstand von 5 s lesen (`stat -c %y`), danach b gehen lassen.
+- Erwartet: Die Änderungszeit bleibt bei stehendem b etwa im 500-ms-Takt stehen (Herzschlag von b), nie 20-mal je Sekunde; sie bewegt sich nicht, wenn nur a (Host) schreibt. Ohne Datei (gelöscht) wird sie beim nächsten Takt neu angelegt.
