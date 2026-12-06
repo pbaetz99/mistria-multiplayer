@@ -1,17 +1,17 @@
 # Bestandsaufnahme Multiplayer-Mod (Fields of Mistria)
 
-Stand 05.12.2026. Gekürzt aus der Analyse vom selben Tag, ergänzt um die Einwände der Gegenprüfung und die
-Tests von heute. Spiel: Steam 2142790, Build 25915137, nativer Linux-Build.
+Stand 05.12.2026, Mod 5.0.0. Gekürzte Analyse vom selben Tag, ergänzt um die Einwände einer zweiten Prüfung
+und um die Labortests. Spiel: Steam 2142790, Build 25915137, nativer Linux-Build.
 
 ## 1. Wie es funktioniert
 
-- Der Mod läuft im Spiel und schreibt JSON-Dateien in den Ordner `momi_mp` im Spielordner.
+- Der Mod läuft im Spiel und schreibt JSON-Dateien in den Ordner `momi_mp` im Datenordner des Spiels.
 - Das Relay (ein kleines C#-Programm) liest diese Dateien und schickt sie per UDP an den anderen Rechner.
 - Der Host ist die Welt. Wer beitritt, bekommt beim Verbinden einen Komplett-Schnappschuss. Danach laufen
   Änderungen als Ereignisse in beide Richtungen.
 - Schon synchron: Spielfigur, Farm-Raster, Truhen, Pflanzen, Tierwerte, Bodenitems, Uhr, Wetter.
 
-## 2. Was heute geprüft ist
+## 2. Was geprüft ist
 
 - MOMI 0.18.0 läuft auf dem nativen Linux-Build und installiert den Mod.
 - Im Spiel erscheint der Reiter „Multiplayer“ in den Einstellungen.
@@ -27,7 +27,7 @@ Tests von heute. Spiel: Steam 2142790, Build 25915137, nativer Linux-Build.
 
 | Frage | Entscheidung |
 |---|---|
-| Wer ist Host? | Der Nutzer. Sein Spielstand ist die gemeinsame Welt. |
+| Wer ist Host? | Ich. Mein Spielstand ist die gemeinsame Welt. |
 | Figur der Mitspielerin | Sie spielt ihren eigenen Charakter. Inventar, Fertigkeiten und Werkzeuge bleiben ihre. |
 | Geld | Eine gemeinsame Kasse. Der Host entscheidet. |
 | Beziehungen | Gemeinsam. Herzen zählen für beide, ein Ehepartner pro Spielstand. |
@@ -52,7 +52,7 @@ Tests von heute. Spiel: Steam 2142790, Build 25915137, nativer Linux-Build.
 „Labor 05.12.“ = Test mit zwei Spielen auf einem PC. „Nicht getestet“ heißt: gebaut oder geplant, aber nicht
 im Test gelaufen.
 
-| System | Heute im Mod | Labor 05.12. | Ziel | Aufwand |
+| System | Im Mod 5.0.0 | Labor 05.12. | Ziel | Aufwand |
 |---|---|---|---|---|
 | Figur, Animation, Aussehen | ja | getestet, eigene Figur bleibt | je Spieler | – |
 | Welt-Schnappschuss beim Join | ja | getestet | gemeinsam | – |
@@ -61,7 +61,7 @@ im Test gelaufen.
 | Truhen | ja (letzter Zugriff gewinnt) | getestet: verschiedene Plätze bleiben beide, gleicher Platz: letzter gewinnt | gemeinsam | S |
 | Tiere | nur Stammwerte | nicht getestet | gemeinsam | M |
 | Bodenitems | teilweise | getestet: kein Duplikat, Host behält | gemeinsam | S |
-| Uhr, Kalender, Wetter | ja, Host zu Joiner | Datum und Uhrzeit getestet, Wetter nicht | gemeinsam | – |
+| Uhr, Kalender, Wetter | ja, vom Host zur Joinerin | Datum und Uhrzeit getestet, Wetter nicht | gemeinsam | – |
 | Gebäude bauen | teilweise, Gefahr doppelter ID | nicht getestet | gemeinsam | M |
 | Schlafen, Tageswechsel | ja, beide schlafen (wer zuerst schläft, wartet; 2:00 = Ohnmacht) | getestet 05.12. (Warte-Knopf, gleicher Tag, Welt übernommen) | gemeinsam | – |
 | Pause bei Menü und Dialog | nein | nicht getestet | gemeinsam | M |
@@ -92,5 +92,5 @@ Aufwände sind Schätzungen aus dem Lesen des Codes, nicht gemessen.
 
 ## 7. Nicht belegt
 
-Einige Belege der ersten Analyse stammen aus Leseberichten und wurden nicht erneut geöffnet. Ob zwei Rechner
-stabil über Tage zusammen spielen können, ist ungetestet.
+Einige Belege der ersten Analyse stammen aus Zusammenfassungen und sind am Code nicht nachgeprüft. Ob zwei
+Rechner stabil über Tage zusammen spielen können, ist ungetestet.
