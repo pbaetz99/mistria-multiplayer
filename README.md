@@ -3,9 +3,7 @@
 Two-player co-op for **Fields of Mistria**: both players share one world (the host's world); the second player joins
 with their own character, inventory and mine. Version **5.2.0-beta3.2** (beta).
 
-The mod is based on the "Multiplayer" mod by **DeUlo** ([Nexus Mods, mod 802](https://www.nexusmods.com/fieldsofmistria/mods/802))
-and is published here with the author's permission. This is an unofficial fan project, not affiliated with
-NPC Studio. **No game files are included**; you need your own copy of the game on Steam.
+This is an unofficial fan project, not affiliated with NPC Studio. **No game files are included**; you need your own copy of the game on Steam.
 
 ## Features
 
